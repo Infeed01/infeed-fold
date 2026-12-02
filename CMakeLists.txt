@@ -1,0 +1,62 @@
+cmake_minimum_required(VERSION 3.22)
+project(INFEED_FOLD VERSION 1.0.0)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if(DEFINED JUCE_SOURCE_DIR_LOCAL)
+    add_subdirectory(${JUCE_SOURCE_DIR_LOCAL} JUCE)
+else()
+    include(FetchContent)
+    FetchContent_Declare(JUCE
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG 8.0.10
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(JUCE)
+endif()
+
+set(FOLD_FORMATS VST3)
+if(APPLE)
+    list(APPEND FOLD_FORMATS AU)
+endif()
+
+juce_add_plugin(InfeedFold
+    COMPANY_NAME "INFEED"
+    BUNDLE_ID com.infeed.fold
+    PLUGIN_MANUFACTURER_CODE Infd
+    PLUGIN_CODE IfFd
+    FORMATS ${FOLD_FORMATS}
+    PRODUCT_NAME "INFEED FOLD"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    AU_MAIN_TYPE kAudioUnitType_Effect
+    VST3_CATEGORIES Fx Distortion)
+
+target_sources(InfeedFold PRIVATE
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp)
+
+target_compile_definitions(InfeedFold PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0)
+
+target_link_libraries(InfeedFold
+    PRIVATE
+        juce::juce_audio_processors
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+option(FOLD_TESTS "Build offline render test" OFF)
+if(FOLD_TESTS)
+    juce_add_console_app(FoldRender PRODUCT_NAME "FoldRender")
+    target_sources(FoldRender PRIVATE tests/render.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+    target_compile_definitions(FoldRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="INFEED FOLD")
+    target_link_libraries(FoldRender PRIVATE juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp juce::juce_gui_basics)
+endif()
