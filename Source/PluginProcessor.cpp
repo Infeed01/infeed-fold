@@ -66,7 +66,49 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "clipMode", 2 }, "Out Clip", StringArray { "Off", "Soft", "Hard" }, 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "os", 1 }, "Oversampling", StringArray { "1x", "2x", "4x", "8x" }, 2));
 
+    // --- Rumble Engine
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "rumbleOn", 3 }, "Rumble On", false));
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleLevel", 3 }, "Rumble Level", NormalisableRange<float> (-36.0f, 6.0f, 0.1f), -10.0f, db));
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleSize", 3 }, "Rumble Size", NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.7f, ch));
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleDrive", 3 }, "Rumble Drive", NormalisableRange<float> (0.0f, 36.0f, 0.1f), 12.0f, db));
+    NormalisableRange<float> rtR (60.0f, 1200.0f, 1.0f); rtR.setSkewForCentre (250.0f);
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleTone", 3 }, "Rumble Tone", rtR, 260.0f,
+        A().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return hzText (v); })));
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleDuck", 3 }, "Rumble Duck", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 85.0f, pct));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleSync", 3 }, "Rumble Duck Time",
+        StringArray { "1/16", "1/8", "1/4", "1/2" }, 2));
+
+    // --- Risonanza in tonalità
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "resoOn", 3 }, "Reso On", false));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "resoKey", 3 }, "Reso Key",
+        StringArray { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 5));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "resoOct", 3 }, "Reso Octave", StringArray { "1", "2", "3", "4" }, 1));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "resoChord", 3 }, "Reso Chord",
+        StringArray { "Root", "Root + 5th", "Root + Oct", "Minor", "Major" }, 1));
+    p.push_back (std::make_unique<F> (ParameterID { "resoAmount", 3 }, "Reso Amount", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 35.0f, pct));
+    NormalisableRange<float> rdR (50.0f, 4000.0f, 1.0f); rdR.setSkewForCentre (600.0f);
+    p.push_back (std::make_unique<F> (ParameterID { "resoDecay", 3 }, "Reso Decay", rdR, 700.0f,
+        A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
+    p.push_back (std::make_unique<F> (ParameterID { "resoDamp", 3 }, "Reso Damp", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 45.0f, pct));
+
+    // --- Curva di drive sul colpo
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "curveOn", 3 }, "Curve On", false));
+    NormalisableRange<float> clR (40.0f, 1500.0f, 1.0f); clR.setSkewForCentre (300.0f);
+    p.push_back (std::make_unique<F> (ParameterID { "curveLen", 3 }, "Curve Length", clR, 350.0f,
+        A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
+    for (int i = 0; i < curvePoints; ++i)
+        p.push_back (std::make_unique<F> (ParameterID { "c" + String (i), 3 }, "Curve " + String (i + 1),
+            NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, db));
+
     return { p.begin(), p.end() };
+}
+
+float FoldProcessor::curveAt (const float* pts, float pos)
+{
+    pos = juce::jlimit (0.0f, 1.0f, pos) * (float) (curvePoints - 1);
+    const int i = juce::jmin (curvePoints - 2, (int) pos);
+    const float f = pos - (float) i;
+    return pts[i] + (pts[i + 1] - pts[i]) * f;
 }
 
 // ---------- preset ----------
@@ -86,6 +128,12 @@ const std::vector<Preset>& FoldProcessor::presets()
                                  {"sub",70},{"tone",8000} } },
         { "Rectified Hit",     { {"shape",M::Rectify},{"drive",10},{"charA",.8f},{"stageB",1},{"shapeB",M::TriFold},{"driveB",6},{"charB",.3f},{"sub",60} } },
         { "Fuzz Hammer",       { {"shape",M::Fuzz},{"drive",18},{"charA",.4f},{"tail",-40},{"sub",70},{"tone",7000} } },
+        { "Rumble Warehouse",  { {"shape",M::Diode},{"drive",16},{"charA",.5f},{"sub",70},{"tone",10000},
+                                 {"rumbleOn",1},{"rumbleLevel",-8},{"rumbleSize",.75f},{"rumbleDrive",14},{"rumbleTone",240},{"rumbleDuck",90},{"rumbleSync",2} } },
+        { "Tuned Steel (F)",   { {"shape",M::Laser},{"drive",14},{"charA",.4f},{"sub",70},
+                                 {"resoOn",1},{"resoKey",5},{"resoOct",1},{"resoChord",1},{"resoAmount",40},{"resoDecay",700},{"resoDamp",40} } },
+        { "Shaped Hit",        { {"shape",M::SineFold},{"drive",10},{"charA",.4f},{"sub",70},{"curveOn",1},{"curveLen",350},
+                                 {"c0",-6},{"c1",0},{"c2",6},{"c3",10},{"c4",12},{"c5",12},{"c6",10},{"c7",8},{"c8",6},{"c9",4},{"c10",2},{"c11",0},{"c12",0},{"c13",0},{"c14",0},{"c15",0} } },
     };
     return list;
 }
@@ -141,6 +189,9 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     dryBuf.setSize ((int) nch, maxBlock); lowBuf.setSize ((int) nch, maxBlock); highBuf.setSize ((int) nch, maxBlock);
     preGain.assign ((size_t) maxBlock, 1.0f); driveMod.assign ((size_t) maxBlock, 1.0f);
+    rumbleIn.assign ((size_t) maxBlock, 0.0f); rumbleOut.assign ((size_t) maxBlock, 0.0f); hitAge.assign ((size_t) maxBlock, 1 << 30);
+    hit.prepare (sr); rumble.prepare (sr, maxBlock); reso.prepare (sr); reso.ensure (maxBlock);
+    resoKeySet = resoOctSet = resoChordSet = -1;
 
     for (auto* s : { &sMix, &sOut, &sSub, &sAuto }) s->reset (sr, 0.03);
     sMix.setCurrentAndTargetValue (param ("mix") * 0.01f);
@@ -181,6 +232,9 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         buffer.clear (ch, 0, buffer.getNumSamples());
 
     updateOversampling ((int) param ("os"));
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto bpm = pos->getBpm()) if (*bpm > 20.0) hostBpm = *bpm;
 
     float pin = 0.0f;
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
@@ -235,6 +289,10 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     const float aFast = k, rFast = co (30), aSlow = co (20), rSlow = co (120);
     const float aDrv = co (2), rDrv = co (60), peakDecay = co (2000);
     const float aGate = co (0.5f), rGate = co (40), gateThr = juce::Decibels::decibelsToGain (gateDb);
+    const bool curveOn = param ("curveOn") > 0.5f;
+    float pts[curvePoints];
+    for (int c = 0; c < curvePoints; ++c) pts[c] = param (("c" + juce::String (c)).toRawUTF8());
+    const float curveLenS = param ("curveLen") * 0.001f * (float) sr;
     for (int i = 0; i < len; ++i)
     {
         float x = 0.0f;
@@ -243,6 +301,8 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         envSlow = follow (envSlow, x, aSlow, rSlow);
         envDrive = follow (envDrive, x, aDrv, rDrv);
         envPeak = juce::jmax (envDrive, envPeak * peakDecay, 1e-4f);
+        if (hit.process (x)) hitFlash.store (1.0f);
+        hitAge[(size_t) i] = hit.samplesSinceHit();
 
         float g = 1.0f;
         if (trans != 0.0f)
@@ -257,7 +317,17 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
 
         const float e = juce::jlimit (0.0f, 1.0f, envDrive / envPeak);
         const float dB = tail >= 0.0f ? tail * 18.0f * (1.0f - e) : -tail * 18.0f * e;
-        driveMod[(size_t) i] = juce::Decibels::decibelsToGain (dB);
+        float cdb = 0.0f;
+        if (curveOn)
+        {
+            const float pos = (float) hitAge[(size_t) i] / curveLenS;
+            cdb = pos >= 1.0f ? pts[curvePoints - 1] : curveAt (pts, pos);
+        }
+        driveMod[(size_t) i] = juce::Decibels::decibelsToGain (dB + cdb);
+    }
+    {
+        const float pos = (float) hit.samplesSinceHit() / curveLenS;
+        curvePos.store (curveOn && pos < 1.0f ? pos : -1.0f);
     }
     gateOpen.store (useGate ? gateGain : 1.0f);
 
@@ -339,6 +409,34 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         tone.process (juce::dsp::ProcessContextReplacing<float> (highBlock));
     }
 
+    // ---- risonanza in tonalità (sulla parte distorta)
+    if (param ("resoOn") > 0.5f)
+    {
+        const int key = (int) param ("resoKey"), oct = (int) param ("resoOct"), chord = (int) param ("resoChord");
+        if (key != resoKeySet || oct != resoOctSet || chord != resoChordSet)
+        { reso.setNotes (key, oct + 1, chord); resoKeySet = key; resoOctSet = oct; resoChordSet = chord; }
+        reso.process (highBuf.getArrayOfWritePointers(), nch, len, param ("resoAmount") * 0.01f,
+                      param ("resoDecay") * 0.001f, param ("resoDamp") * 0.01f);
+    }
+
+    // ---- rumble engine (dalla parte distorta, mono)
+    const bool rumbleOn = param ("rumbleOn") > 0.5f;
+    if (rumbleOn)
+    {
+        for (int i = 0; i < len; ++i)
+        {
+            float m = 0.0f; for (int ch = 0; ch < nch; ++ch) m += highBuf.getSample (ch, i);
+            rumbleIn[(size_t) i] = m / (float) nch;
+        }
+        static const float beats[] = { 0.25f, 0.5f, 1.0f, 2.0f };
+        RumbleEngine::Settings rs { param ("rumbleSize"), param ("rumbleDrive"), param ("rumbleTone"), param ("rumbleDuck") * 0.01f,
+                                    beats[juce::jlimit (0, 3, (int) param ("rumbleSync"))] * 60.0f / (float) hostBpm,
+                                    juce::Decibels::decibelsToGain (param ("rumbleLevel")) };
+        rumble.process (rumbleIn.data(), rumbleOut.data(), hitAge.data(), len, rs);
+        float rp = 0.0f; for (int i = 0; i < len; ++i) rp = juce::jmax (rp, std::abs (rumbleOut[(size_t) i]));
+        rumblePeak.store (juce::jmax (rp, rumblePeak.load() * 0.9f));
+    }
+
     // ---- somma, auto gain, mix, uscita
     const float aE = (float) std::exp (-len / (0.3 * sr));
     float sd = 0.0f, sw = 0.0f;
@@ -353,7 +451,9 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             if (useSub) { lowDelay.pushSample (ch, lowBuf.getSample (ch, i)); wet += lowDelay.popSample (ch); }
             sd += dry * dry; sw += wet * wet;
             wet *= ag;
-            float y = (dry + (wet - dry) * mix) * outG;
+            float y = dry + (wet - dry) * mix;
+            if (rumbleOn) y += rumbleOut[(size_t) i];
+            y *= outG;
             if (clipMode == 1) y = std::tanh (y);
             else if (clipMode == 2) y = juce::jlimit (-1.0f, 1.0f, y);
             buffer.setSample (ch, start + i, y);

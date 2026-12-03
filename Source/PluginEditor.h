@@ -33,6 +33,23 @@ private:
     FoldProcessor& proc;
 };
 
+class CurveEditor : public juce::Component
+{
+public:
+    explicit CurveEditor (FoldProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+private:
+    juce::Rectangle<float> plot() const { return getLocalBounds().toFloat().reduced (10.0f, 10.0f); }
+    void setFromMouse (juce::Point<float> pt);
+    FoldProcessor& proc;
+    int lastIdx = -1;
+    std::array<bool, FoldProcessor::curvePoints> touched {};
+};
+
 class Knob : public juce::Component
 {
 public:
@@ -47,11 +64,14 @@ private:
 
 class FoldEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
+    using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+    using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
 public:
     explicit FoldEditor (FoldProcessor&);
     ~FoldEditor() override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    void showPage (int p);
 private:
     void timerCallback() override;
     FoldProcessor& proc;
@@ -61,15 +81,22 @@ private:
     Knob driveA, charA, bias, driveB, charB;
     Knob transient, tail, focusFreq, focusGain, gate;
     Knob sub, subGain, tone, mix, out;
+    Knob rLevel, rSize, rDrive, rTone, rDuck, qAmount, qDecay, qDamp, cLen;
+    CurveEditor curveEd;
+    juce::ComboBox rSync, qKey, qOct, qChord;
+    juce::ToggleButton rumbleOn { "Rumble Engine" }, resoOn { "Risonanza in tonalita" }, curveOn { "Drive sul colpo" };
+    juce::TextButton pageMain { "Distorsione" }, pageSpecial { "Speciali" };
+    std::vector<std::unique_ptr<CA>> extraCombo;
+    std::vector<std::unique_ptr<BA>> extraBtn;
+    std::vector<juce::Component*> mainPage, specialPage;
+    int page = 0;
     juce::ComboBox modelA, modelB, presetBox, osBox, clipBox;
     juce::ToggleButton stageB { "Stadio B" }, subMono { "Sub mono" }, autoGain { "Auto Gain" };
 
-    using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
-    using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<CA> modelAAtt, modelBAtt, osAtt, clipAtt;
     std::unique_ptr<BA> stageBAtt, subMonoAtt, autoGainAtt;
 
-    struct Section { juce::String title; juce::Rectangle<int> area; };
+    struct Section { juce::String title; juce::Rectangle<int> area; int page; };
     std::vector<Section> sections;
     juce::Rectangle<int> meterArea, infoArea;
     float shownIn = 0.0f, shownOut = 0.0f;

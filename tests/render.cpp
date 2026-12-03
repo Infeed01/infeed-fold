@@ -17,7 +17,7 @@ int main()
     {
         const int k = i % 22050; const double t = k / sr;            // due kick a 120 BPM sui quarti
         const double f = 45 + 150 * std::exp (-t * 30); ph += 2 * M_PI * f / sr;
-        kick[(size_t) i] = (float) (0.9 * std::sin (ph) * std::exp (-t * 4)) + 1e-4f * (float) ((i * 7919 % 2000) / 1000.0 - 1.0);
+        kick[(size_t) i] = (float) (0.9 * std::sin (ph) * std::exp (-t * (getenv ("SHORT") ? 25.0 : 4.0))) + 1e-4f * (float) ((i * 7919 % 2000) / 1000.0 - 1.0);
     }
 
     auto run = [&] (const std::string& name, std::function<void (FoldProcessor&)> cfg, std::vector<float>* outv = nullptr, bool quiet = false)
@@ -58,6 +58,17 @@ int main()
     run ("transient+100_os8", [&] (FoldProcessor& p) { setP (p, "transient", 100); setP (p, "os", 3); setP (p, "out", 0); });
     run ("gate-40", [&] (FoldProcessor& p) { setP (p, "gate", -40); setP (p, "drive", 40); setP (p, "out", 0); setP (p, "clipMode", 2); });
 
+    run ("rumble_on", [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "out", 0); });
+    run ("reso_F_minor", [&] (FoldProcessor& p) { setP (p, "resoOn", 1); setP (p, "resoChord", 3); setP (p, "resoAmount", 100); setP (p, "resoDecay", 4000); setP (p, "resoDamp", 0); setP (p, "out", 0); });
+    run ("curve_ramp", [&] (FoldProcessor& p) { setP (p, "curveOn", 1); for (int i = 0; i < 16; ++i) setP (p, ("c" + std::to_string (i)).c_str(), -24.0f + 3.2f * i); setP (p, "out", 0); });
+    {   // il rilevatore trova i 4 kick?
+        FoldProcessor p; p.prepareToPlay (sr, B); juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer m; int hits = 0;
+        for (int s = 0; s < N; s += B) { int n = std::min (B, N - s); buf.setSize (2, n, false, false, true);
+            for (int c = 0; c < 2; c++) for (int i = 0; i < n; i++) buf.setSample (c, i, kick[(size_t) (s + i)]);
+            p.processBlock (buf, m); if (p.hitFlash.load() > 0.5f) { hits++; p.hitFlash.store (0.0f); } }
+        printf ("colpi rilevati: %d (attesi 4)\n", hits);
+    }
+
     // screenshot interfaccia
     {
         FoldProcessor p; p.setCurrentProgram (1); p.prepareToPlay (sr, B);
@@ -67,6 +78,10 @@ int main()
         juce::File f ("/tmp/fold2_ui.png"); f.deleteFile();
         juce::PNGImageFormat png; auto os = f.createOutputStream(); png.writeImageToStream (img, *os);
         printf ("ui %dx%d\n", img.getWidth(), img.getHeight());
+        p.setCurrentProgram (10);
+        if (auto* fe = dynamic_cast<FoldEditor*> (ed.get())) fe->showPage (1);
+        auto img2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        juce::File f2 ("/tmp/fold3_special.png"); f2.deleteFile(); auto os2 = f2.createOutputStream(); png.writeImageToStream (img2, *os2);
     }
     return 0;
 }

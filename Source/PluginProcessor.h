@@ -3,6 +3,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include <array>
 #include "Shaper.h"
+#include "Specials.h"
 
 struct Preset
 {
@@ -45,6 +46,9 @@ public:
     juce::AudioProcessorValueTreeState apvts;
 
     std::atomic<float> peakIn { 0.0f }, peakOut { 0.0f }, gateOpen { 0.0f }, autoGainDb { 0.0f };
+    std::atomic<float> curvePos { -1.0f }, hitFlash { 0.0f }, rumblePeak { 0.0f };
+    static constexpr int curvePoints = 16;
+    static float curveAt (const float* pts, float pos01);
 
 private:
     void processChunk (juce::AudioBuffer<float>& buffer, int start, int len);
@@ -61,7 +65,13 @@ private:
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> dryDelay { 2048 }, lowDelay { 2048 };
 
     juce::AudioBuffer<float> dryBuf, lowBuf, highBuf;
-    std::vector<float> preGain, driveMod;
+    std::vector<float> preGain, driveMod, rumbleIn, rumbleOut;
+    std::vector<int> hitAge;
+    HitDetector hit;
+    RumbleEngine rumble;
+    KeyResonator reso;
+    int resoKeySet = -1, resoOctSet = -1, resoChordSet = -1;
+    double hostBpm = 150.0;
 
     juce::SmoothedValue<float> sDriveA, sDriveB, sBias, sCharA, sCharB;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sMix, sOut, sSub, sAuto;
