@@ -55,6 +55,12 @@ public:
     std::vector<curve::Node> getCurve() const { const juce::ScopedLock sl (curveLock); return curveNodes; }
     std::atomic<int> curveVersion { 0 };
     std::atomic<float> envView { 0.0f }, lfoView { 0.0f };
+    // dati per la grafica (letti dall'editor, scritti dal thread audio)
+    static constexpr int scopeSize = 8192;
+    std::array<std::atomic<float>, scopeSize> scopeRing {};
+    std::atomic<int> scopeWrite { 0 }, scopeHitPos { 0 }, hitCount { 0 };
+    std::atomic<float> sinceHit { 10.0f }, lfoPhaseView { 0.0f }, bpmView { 150.0f };
+    double scopeRate = 3000.0;
     juce::AudioProcessorParameter* getBypassParameter() const override { return apvts.getParameter ("bypass"); }
 
     // IR personale per il Rumble (dal thread dei messaggi)
@@ -69,6 +75,7 @@ private:
 
     std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 4> oversamplers;
     int currentOs = -1, latency = 0, currentProgram = 0;
+    int scopeDecim = 1, scopeCount = 0;
     juce::SpinLock lutWriteLock;
     juce::CriticalSection irLock;
     juce::String irPath;   // percorso della IR personale (fuori dal ValueTree: si legge da più thread)

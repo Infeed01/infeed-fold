@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(INFEED_FOLD VERSION 3.4.0)
+project(INFEED_FOLD VERSION 4.0.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,16 +37,25 @@ juce_add_plugin(InfeedFold
 
 target_sources(InfeedFold PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    Source/PluginEditor.cpp
+    Source/WebEditor.cpp)
+
+# interfaccia web (HTML, immagini, font) incorporata nel plugin: funziona offline
+juce_add_binary_data(ForgeUI SOURCES
+    ui/index.html ui/knob.webp ui/logo.webp
+    ui/art1_panel.webp ui/art2_panel.webp ui/art3_panel.webp ui/art4_panel.webp
+    ui/Oswald.ttf ui/ShareTechMono.ttf ui/BigShoulders.ttf)
 
 target_compile_definitions(InfeedFold PUBLIC
-    JUCE_WEB_BROWSER=0
+    JUCE_WEB_BROWSER=1
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
 
 target_link_libraries(InfeedFold
     PRIVATE
+        ForgeUI
         juce::juce_audio_processors
+        juce::juce_gui_extra
         juce::juce_dsp
     PUBLIC
         juce::juce_recommended_config_flags
@@ -67,4 +76,10 @@ if(FOLD_TESTS)
     target_compile_options(FoldFuzz PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
     target_link_options(FoldFuzz PRIVATE -fsanitize=address,undefined)
     target_link_libraries(FoldFuzz PRIVATE juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp juce::juce_gui_basics)
+endif()
+if(FOLD_TESTS)
+    juce_add_console_app(FoldUiDump PRODUCT_NAME "FoldUiDump")
+    target_sources(FoldUiDump PRIVATE tests/uidump.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+    target_compile_definitions(FoldUiDump PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="FORGE KICK" JucePlugin_VersionString="4.0.0")
+    target_link_libraries(FoldUiDump PRIVATE juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp juce::juce_gui_basics)
 endif()

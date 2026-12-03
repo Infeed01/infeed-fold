@@ -41,7 +41,7 @@ private:
 // "duckato" dal kick e fatto palleggiare a tempo (Pulse/Bounce).
 namespace rumbleir
 {
-    inline const char* const typeNames[] = { "Algoritmico", "Concrete Room", "Warehouse", "Tunnel", "Plate", "Metal Tank", "Bunker", "IR personale" };
+    inline const char* const typeNames[] = { "Algorithmic", "Concrete Room", "Warehouse", "Tunnel", "Plate", "Metal Tank", "Bunker", "Custom IR" };
     constexpr int numTypes = 8, userType = 7;
 
     // genera una risposta all'impulso sintetica per ogni tipo (mono)

@@ -1,5 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#if JUCE_WEB_BROWSER
+ #include "WebEditor.h"
+#endif
 
 using APVTS = juce::AudioProcessorValueTreeState;
 
@@ -140,7 +143,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "curveLen", 3 }, "Curve Length", clR, 350.0f,
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "curveSync", 5 }, "Curve Sync",
-        StringArray { "Libera (ms)", "1/16", "1/8", "1/4", "1/2", "1 battuta" }, 0));
+        StringArray { "Free (ms)", "1/16", "1/8", "1/4", "1/2", "1 Bar" }, 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "curveDest", 5 }, "Curve Target",
         dests, 0));
     p.push_back (std::make_unique<F> (ParameterID { "curveDepth", 5 }, "Curve Depth", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 100.0f, bip));
@@ -255,6 +258,7 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     preGain.assign ((size_t) maxBlock, 1.0f); driveMod.assign ((size_t) maxBlock, 1.0f);
     rumbleIn.assign ((size_t) maxBlock, 0.0f); rumbleOut.assign ((size_t) maxBlock, 0.0f); hitAge.assign ((size_t) maxBlock, 1 << 30);
     hit.prepare (sr); rumble.prepare (sr, maxBlock);
+    scopeDecim = juce::jmax (1, juce::roundToInt (sr / 3000.0)); scopeRate = sr / scopeDecim; scopeCount = 0;
     pulsePhase.assign ((size_t) maxBlock, 0.0f);
     charMod.assign ((size_t) maxBlock, 0.0f); biasMod.assign ((size_t) maxBlock, 0.0f); preGainB.assign ((size_t) maxBlock, 1.0f);
     for (auto& m : modBuf) m.assign ((size_t) maxBlock, 0.0f);
@@ -413,9 +417,19 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         envSlow = follow (envSlow, x, aSlow, rSlow);
         envDrive = follow (envDrive, x, aDrv, rDrv);
         envPeak = juce::jmax (envDrive, envPeak * peakDecay, 1e-4f);
+        if (++scopeCount >= scopeDecim)
+        {
+            scopeCount = 0;
+            const float m = nch > 1 ? 0.5f * (dryBuf.getSample (0, i) + dryBuf.getSample (1, i)) : dryBuf.getSample (0, i);
+            const int w = scopeWrite.load (std::memory_order_relaxed);
+            scopeRing[(size_t) (w & (scopeSize - 1))].store (m, std::memory_order_relaxed);
+            scopeWrite.store ((w + 1) & 0x3fffffff, std::memory_order_release);
+        }
         if (hit.process (x))
         {
             hitFlash.store (1.0f);
+            scopeHitPos.store (scopeWrite.load (std::memory_order_relaxed));
+            hitCount.fetch_add (1);
             env.trigger();
             if (lfoRetrig) lfo.phase = lfoPhase0;
         }
@@ -468,6 +482,9 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     gateOpen.store (useGate ? gateGain : 1.0f);
     envView.store (envOn ? env.value : 0.0f);
     lfoView.store (lfoOn ? lfo.shapeAt (lfoShape, lfo.phase) : 0.0f);
+    lfoPhaseView.store ((float) lfo.phase);
+    sinceHit.store ((float) (hit.samplesSinceHit() / sr));
+    bpmView.store ((float) hostBpm);
 
     auto lowBlock  = juce::dsp::AudioBlock<float> (lowBuf).getSubsetChannelBlock (0, (size_t) nch).getSubBlock (0, (size_t) len);
     auto highBlock = juce::dsp::AudioBlock<float> (highBuf).getSubsetChannelBlock (0, (size_t) nch).getSubBlock (0, (size_t) len);
@@ -718,6 +735,13 @@ void FoldProcessor::setStateInformation (const void* data, int sizeInBytes)
         }
 }
 
-juce::AudioProcessorEditor* FoldProcessor::createEditor() { return new FoldEditor (*this); }
+juce::AudioProcessorEditor* FoldProcessor::createEditor()
+{
+   #if JUCE_WEB_BROWSER
+    return new WebEditor (*this);
+   #else
+    return new FoldEditor (*this);
+   #endif
+}
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new FoldProcessor(); }

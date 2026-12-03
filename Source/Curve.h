@@ -56,8 +56,8 @@ namespace curve
     inline std::vector<Node> flat() { return { { 0, 0, 0 }, { 1, 0, 0 } }; }
 
     // forme pronte
-    inline const char* const shapeNames[] = { "Piatta", "Sale (coda sporca)", "Scende (attacco sporco)", "Corpo", "Punch + coda",
-                                              "Rimbalzo", "Gradini", "Esplosione finale" };
+    inline const char* const shapeNames[] = { "Flat", "Rise (dirty tail)", "Fall (dirty hit)", "Body", "Punch + tail",
+                                              "Bounce", "Steps", "Final blast" };
     inline std::vector<Node> shape (int i)
     {
         switch (i)
