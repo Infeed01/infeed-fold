@@ -5,6 +5,7 @@
 #include "Shaper.h"
 #include "Specials.h"
 #include "Curve.h"
+#include "Mod.h"
 
 struct Preset
 {
@@ -53,6 +54,8 @@ public:
     void setCurve (const std::vector<curve::Node>& nodes);
     std::vector<curve::Node> getCurve() const { const juce::ScopedLock sl (curveLock); return curveNodes; }
     std::atomic<int> curveVersion { 0 };
+    std::atomic<float> envView { 0.0f }, lfoView { 0.0f };
+    juce::AudioProcessorParameter* getBypassParameter() const override { return apvts.getParameter ("bypass"); }
 
     // IR personale per il Rumble (dal thread dei messaggi)
     void loadUserIR (const juce::File& f);
@@ -80,6 +83,13 @@ private:
     std::vector<float> preGain, driveMod, rumbleIn, rumbleOut;
     std::vector<int> hitAge;
     std::vector<float> charMod, biasMod, preGainB;
+    std::array<std::vector<float>, mod::NumDest> modBuf;
+    mod::Envelope env; mod::Lfo lfo;
+    juce::AudioBuffer<float> rawBuf;
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> rawDelay { 2048 };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sBypass, sHigh;
+    std::array<juce::dsp::IIR::Filter<float>, 2> kInShelf, kInHP, kOutShelf, kOutHP;
+    float eIn = 0.0f, eOut = 0.0f;
     std::vector<curve::Node> curveNodes { curve::flat() };
     juce::CriticalSection curveLock;
     static constexpr int lutSize = 1024;

@@ -350,6 +350,60 @@ void CurveEditor::mouseDoubleClick (const juce::MouseEvent& e)
     if (validSeg (h)) { nodes[(size_t) h].t = 0.0f; resetIdx(); commit(); }
 }
 
+// ---------- vista envelope / LFO ----------
+void ModView::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (ui::screen); g.fillRoundedRectangle (r, 8.0f);
+    auto a = r.reduced (12.0f, 12.0f);
+    auto v = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
+    const bool on = v (lfo ? "lfoOn" : "envOn") > 0.5f;
+    const auto col = on ? ui::accent : ui::mute;
+    g.setColour (ui::line); g.drawHorizontalLine ((int) (lfo ? a.getCentreY() : a.getBottom()), a.getX(), a.getRight());
+    juce::Path p;
+    if (lfo)
+    {
+        mod::Lfo tmp; const int shape = (int) v ("lfoShape"); const float ph0 = v ("lfoPhase") / 360.0f;
+        for (int i = 0; i <= 200; ++i)
+        {
+            const float x = (float) i / 200.0f;
+            const float y = tmp.shapeAt (shape, (double) (x * 2.0f + ph0));   // due cicli
+            const float px = a.getX() + x * a.getWidth(), py = a.getCentreY() - y * a.getHeight() * 0.45f;
+            i == 0 ? p.startNewSubPath (px, py) : p.lineTo (px, py);
+        }
+        g.setColour (col); g.strokePath (p, juce::PathStrokeType (2.0f));
+        if (on)
+        {
+            const float lv = proc.lfoView.load();
+            g.setColour (juce::Colour (0xff7fd3ff));
+            g.fillEllipse (a.getRight() + 2.0f, a.getCentreY() - lv * a.getHeight() * 0.45f - 5.0f, 10.0f, 10.0f);
+        }
+    }
+    else
+    {
+        // disegno AHDS in scala di tempo (fino a 800 ms o più se serve)
+        const float att = v ("envAtt"), hold = v ("envHold"), dec = v ("envDec"), sus = v ("envSus") * 0.01f;
+        const float total = juce::jmax (300.0f, (att + hold + dec) * 1.25f);
+        auto X = [&] (float ms) { return a.getX() + ms / total * a.getWidth(); };
+        auto Y = [&] (float val) { return a.getBottom() - val * a.getHeight(); };
+        p.startNewSubPath (X (0), Y (0));
+        p.lineTo (X (att), Y (1)); p.lineTo (X (att + hold), Y (1));
+        for (int i = 1; i <= 60; ++i) { const float t = dec * (float) i / 60.0f; p.lineTo (X (att + hold + t), Y (sus + (1 - sus) * std::pow (0.001f, t / dec))); }
+        p.lineTo (a.getRight(), Y (sus));
+        juce::Path f (p); f.lineTo (a.getRight(), a.getBottom()); f.lineTo (a.getX(), a.getBottom()); f.closeSubPath();
+        g.setColour (col.withAlpha (0.15f)); g.fillPath (f);
+        g.setColour (col); g.strokePath (p, juce::PathStrokeType (2.0f));
+        g.setColour (ui::mute); g.setFont (juce::Font (juce::FontOptions (11.0f)));
+        g.drawText (juce::String (juce::roundToInt (total)) + " ms", a.withTrimmedTop (a.getHeight() - 14.0f), juce::Justification::bottomRight);
+        if (on)
+        {
+            const float ev = proc.envView.load();
+            g.setColour (juce::Colour (0xff7fd3ff));
+            g.fillEllipse (a.getRight() + 2.0f, Y (ev) - 5.0f, 10.0f, 10.0f);
+        }
+    }
+}
+
 // ---------- manopola ----------
 Knob::Knob (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& title) : name (title)
 {
@@ -377,13 +431,16 @@ FoldEditor::FoldEditor (FoldProcessor& p)
       driveB (p.apvts, "driveB", "Drive"), charB (p.apvts, "charB", "Character"),
       transient (p.apvts, "transient", "Transient"), tail (p.apvts, "tail", "Tail Drive"),
       focusFreq (p.apvts, "focusFreq", "Focus"), focusGain (p.apvts, "focusGain", "Focus dB"), gate (p.apvts, "gate", "Gate"),
-      sub (p.apvts, "sub", "Sub Keep"), subGain (p.apvts, "subGain", "Sub Level"), tone (p.apvts, "tone", "Tone"),
+      sub (p.apvts, "sub", "Sub Keep"), subGain (p.apvts, "subGain", "Sub Level"), highGain (p.apvts, "highGain", "High Level"), tone (p.apvts, "tone", "Tone"),
       mix (p.apvts, "mix", "Mix"), out (p.apvts, "out", "Output"),
       rLevel (p.apvts, "rumbleLevel", "Level"), rSize (p.apvts, "rumbleSize", "Size"), rDrive (p.apvts, "rumbleDrive", "Drive"),
       rTone (p.apvts, "rumbleTone", "Tone"), rDuck (p.apvts, "rumbleDuck", "Duck"),
       rPre (p.apvts, "rumblePre", "Pre-delay"), rBounce (p.apvts, "rumbleBounce", "Bounce"),
       qAmount (p.apvts, "resoAmount", "Amount"), qDecay (p.apvts, "resoDecay", "Decay"), qDamp (p.apvts, "resoDamp", "Damp"),
-      cLen (p.apvts, "curveLen", "Length"), cDepth (p.apvts, "curveDepth", "Depth"), curveEd (p)
+      cLen (p.apvts, "curveLen", "Length"), cDepth (p.apvts, "curveDepth", "Depth"),
+      eAtt (p.apvts, "envAtt", "Attack"), eHold (p.apvts, "envHold", "Hold"), eDec (p.apvts, "envDec", "Decay"), eSus (p.apvts, "envSus", "Sustain"),
+      eDepth (p.apvts, "envDepth", "Depth"), lRate (p.apvts, "lfoRate", "Rate"), lPhase (p.apvts, "lfoPhase", "Phase"), lDepth (p.apvts, "lfoDepth", "Depth"),
+      envView (p, false), lfoView (p, true), curveEd (p)
 {
     setLookAndFeel (&look);
     for (auto* c : std::initializer_list<juce::Component*> { &curve, &driveA, &charA, &bias, &driveB, &charB, &transient, &tail,
@@ -392,7 +449,18 @@ FoldEditor::FoldEditor (FoldProcessor& p)
         addAndMakeVisible (c);
 
     mainPage = { &driveA, &charA, &bias, &driveB, &charB, &transient, &tail, &focusFreq, &focusGain, &gate,
-                 &sub, &subGain, &tone, &mix, &out, &modelA, &modelB, &stageB, &subMono };
+                 &sub, &subGain, &highGain, &tone, &mix, &out, &modelA, &modelB, &stageB, &subMono, &swapAB };
+    for (auto* c : std::initializer_list<juce::Component*> { &highGain, &swapAB }) addAndMakeVisible (c);
+    modPage = { &envOn, &lfoOn, &eDest, &lDest, &lShape, &lSync, &lRetrig, &eAtt, &eHold, &eDec, &eSus, &eDepth, &lRate, &lPhase, &lDepth, &envView, &lfoView };
+    for (auto* c : modPage) addChildComponent (c);
+    addAndMakeVisible (pageMod); addAndMakeVisible (bypassBtn);
+    pageMod.onClick = [this] { showPage (3); };
+    {
+        juce::StringArray d; for (auto* n : mod::destNames) d.add (n);
+        eDest.addItemList (d, 1); lDest.addItemList (d, 1);
+        juce::StringArray sh; for (auto* n : mod::lfoShapeNames) sh.add (n); lShape.addItemList (sh, 1);
+        juce::StringArray sy; for (auto* n : mod::lfoSyncNames) sy.add (n); lSync.addItemList (sy, 1);
+    }
     specialPage = { &rPre, &rBounce, &rType, &rPulse, &loadIR, &rLevel, &rSize, &rDrive, &rTone, &rDuck, &qAmount, &qDecay, &qDamp,
                     &rSync, &qKey, &qOct, &qChord, &rumbleOn, &resoOn };
     curvePage = { &curveEd, &curveOn, &cLen, &cDepth, &cDest, &cSync, &cShape, &cGrid, &cSnap, &cPencil, &cInvert, &cMirror, &cClear };
@@ -402,7 +470,7 @@ FoldEditor::FoldEditor (FoldProcessor& p)
     pageMain.onClick = [this] { showPage (0); }; pageSpecial.onClick = [this] { showPage (1); }; pageCurve.onClick = [this] { showPage (2); };
 
     // ---- controlli della curva
-    cDest.addItemList ({ "Drive A", "Character A", "Bias", "Drive B" }, 1);
+    { juce::StringArray d; for (auto* n : mod::destNames) d.add (n); cDest.addItemList (d, 1); }
     cSync.addItemList ({ "Libera (ms)", "1/16", "1/8", "1/4", "1/2", "1 battuta" }, 1);
     { juce::StringArray sh; for (auto* n : curve::shapeNames) sh.add (n); cShape.addItemList (sh, 1); }
     cShape.setTextWhenNothingSelected ("Forme pronte...");
@@ -423,6 +491,10 @@ FoldEditor::FoldEditor (FoldProcessor& p)
     };
     cClear.onClick = [this] { curveEd.setNodes (curve::flat()); };
     extraCombo.push_back (std::make_unique<CA> (p.apvts, "curveDest", cDest));
+    for (auto [box, id] : std::initializer_list<std::pair<juce::ComboBox*, const char*>> { { &eDest, "envDest" }, { &lDest, "lfoDest" }, { &lShape, "lfoShape" }, { &lSync, "lfoSync" } })
+        extraCombo.push_back (std::make_unique<CA> (p.apvts, id, *box));
+    for (auto [b, id] : std::initializer_list<std::pair<juce::ToggleButton*, const char*>> { { &envOn, "envOn" }, { &lfoOn, "lfoOn" }, { &lRetrig, "lfoRetrig" }, { &swapAB, "swapStages" }, { &bypassBtn, "bypass" } })
+        extraBtn.push_back (std::make_unique<BA> (p.apvts, id, *b));
     extraCombo.push_back (std::make_unique<CA> (p.apvts, "curveSync", cSync));
     auto pv = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
     curveEd.valueText = [pv] (float y)
@@ -431,6 +503,7 @@ FoldEditor::FoldEditor (FoldProcessor& p)
         const int d = (int) pv ("curveDest");
         const juce::String sign = v > 0.0005f ? "+" : "";
         if (d == 0 || d == 3) return sign + juce::String (v * 24.0f, 1) + " dB";
+        if (d == 5) return sign + juce::String (v * 4.0f, 1) + " ott";
         return sign + juce::String (juce::roundToInt (v * 100.0f)) + " %";
     };
     curveEd.timeText = [this, pv] (float x)
@@ -477,7 +550,7 @@ FoldEditor::FoldEditor (FoldProcessor& p)
     shownProgram = proc.getCurrentProgram();
     presetBox.setSelectedId (shownProgram + 1, juce::dontSendNotification);
     osBox.setTooltip ("Oversampling: piu alto = meno aliasing, piu CPU");
-    setSize (1140, 660);
+    setSize (1220, 680);
     showPage (0);
     startTimerHz (30);
 }
@@ -490,8 +563,9 @@ void FoldEditor::showPage (int pIdx)
     for (auto* c : mainPage) c->setVisible (page == 0);
     for (auto* c : specialPage) c->setVisible (page == 1);
     for (auto* c : curvePage) c->setVisible (page == 2);
+    for (auto* c : modPage) c->setVisible (page == 3);
     int i = 0;
-    for (auto* b : { &pageMain, &pageSpecial, &pageCurve })
+    for (auto* b : { &pageMain, &pageSpecial, &pageCurve, &pageMod })
     {
         b->setColour (juce::TextButton::buttonColourId, page == i ? ui::ink : ui::panel);
         b->setColour (juce::TextButton::textColourOffId, page == i ? ui::bg : ui::ink);
@@ -510,7 +584,7 @@ void FoldEditor::paint (juce::Graphics& g)
     const int w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), "INFEED ");
     g.setColour (ui::accent); g.drawText ("FOLD", top.withTrimmedLeft (w), juce::Justification::centredLeft);
     g.setColour (ui::mute); g.setFont (juce::Font (juce::FontOptions (12.0f)));
-    g.drawText ("v3.2.1", top.withTrimmedLeft (w + 64), juce::Justification::centredLeft);
+    g.drawText ("v3.3", top.withTrimmedLeft (w + 64), juce::Justification::centredLeft);
     g.setColour (ui::line); g.drawHorizontalLine (56, 0.0f, (float) getWidth());
 
     for (auto& s : sections)
@@ -559,12 +633,14 @@ void FoldEditor::resized()
 {
     auto r = getLocalBounds();
     auto top = r.removeFromTop (56).reduced (20, 12);
+    bypassBtn.setBounds (top.removeFromRight (80)); top.removeFromRight (8);
     autoGain.setBounds (top.removeFromRight (96)); top.removeFromRight (8);
     clipBox.setBounds (top.removeFromRight (110)); top.removeFromRight (8);
     osBox.setBounds (top.removeFromRight (66)); top.removeFromRight (16);
     presetBox.setBounds (top.removeFromRight (190));
     top.removeFromRight (16);
-    pageCurve.setBounds (top.removeFromRight (132));
+    pageMod.setBounds (top.removeFromRight (112));
+    pageCurve.setBounds (top.removeFromRight (70));
     pageSpecial.setBounds (top.removeFromRight (92));
     pageMain.setBounds (top.removeFromRight (104));
 
@@ -599,7 +675,9 @@ void FoldEditor::resized()
         modelA.setBounds (head.removeFromRight (150)); in.removeFromTop (4);
         knobs (in, { &driveA, &charA, &bias });
         auto inB = bArea.reduced (10, 8); auto headB = inB.removeFromTop (22);
-        stageB.setBounds (headB.removeFromLeft (90)); modelB.setBounds (headB.removeFromRight (130)); inB.removeFromTop (4);
+        stageB.setBounds (headB.removeFromLeft (84)); headB.removeFromLeft (6);
+        swapAB.setBounds (headB.removeFromLeft (104));
+        modelB.setBounds (headB.removeFromRight (120)); inB.removeFromTop (4);
         knobs (inB, { &driveB, &charB });
     }
 
@@ -614,7 +692,7 @@ void FoldEditor::resized()
     {
         auto in = row3.reduced (10, 8); auto head = in.removeFromTop (22);
         subMono.setBounds (head.removeFromRight (90)); in.removeFromTop (4);
-        knobs (in, { &sub, &subGain, &tone, &mix, &out });
+        knobs (in, { &sub, &subGain, &highGain, &tone, &mix, &out });
     }
 
     // ---- pagina Speciali (stessa area)
@@ -666,6 +744,35 @@ void FoldEditor::resized()
         cLen.setBounds (side.reduced (0, 6));
         curveEd.setBounds (in);
     }
+
+    // ---- pagina Modulazione: Envelope | LFO
+    {
+        auto area = specialArea;
+        auto left = area.removeFromLeft ((area.getWidth() - gap) / 2); area.removeFromLeft (gap);
+        auto right = area;
+        sections.push_back ({ "", left, 3 }); sections.push_back ({ "", right, 3 });
+
+        auto in = left.reduced (12, 10); auto h = in.removeFromTop (26);
+        envOn.setBounds (h.removeFromLeft (110)); eDest.setBounds (h.removeFromRight (140));
+        in.removeFromTop (10);
+        envView.setBounds (in.removeFromTop (juce::jmin (220, in.getHeight() / 2)).withTrimmedRight (14));
+        in.removeFromTop (10);
+        auto row1 = in.removeFromTop (in.getHeight() / 2), row2 = in;
+        knobs (row1, { &eAtt, &eHold, &eDec });
+        knobs (row2.withTrimmedRight (row2.getWidth() / 3), { &eSus, &eDepth });
+
+        auto inL = right.reduced (12, 10); auto hl = inL.removeFromTop (26);
+        lfoOn.setBounds (hl.removeFromLeft (80)); lDest.setBounds (hl.removeFromRight (140));
+        inL.removeFromTop (8);
+        auto hl2 = inL.removeFromTop (26);
+        lShape.setBounds (hl2.removeFromLeft (120)); hl2.removeFromLeft (8);
+        lSync.setBounds (hl2.removeFromLeft (130)); hl2.removeFromLeft (8);
+        lRetrig.setBounds (hl2.removeFromLeft (150));
+        inL.removeFromTop (10);
+        lfoView.setBounds (inL.removeFromTop (juce::jmin (186, inL.getHeight() / 2)).withTrimmedRight (14));
+        inL.removeFromTop (10);
+        knobs (inL, { &lRate, &lPhase, &lDepth });
+    }
 }
 
 void FoldEditor::timerCallback()
@@ -681,6 +788,12 @@ void FoldEditor::timerCallback()
         curveEd.reload();
     }
     proc.hitFlash.store (proc.hitFlash.load() * 0.75f);
+    if (page == 3)
+    {
+        envView.repaint(); lfoView.repaint();
+        lRate.slider.setEnabled ((int) proc.apvts.getRawParameterValue ("lfoSync")->load() == 0);
+    }
+    swapAB.setEnabled (b);
     if (page == 2)
     {
         const int v = proc.curveVersion.load();

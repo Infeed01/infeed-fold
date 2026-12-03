@@ -77,6 +77,16 @@ private:
     juce::Point<float> hover;
 };
 
+class ModView : public juce::Component
+{
+public:
+    ModView (FoldProcessor& p, bool isLfo) : proc (p), lfo (isLfo) {}
+    void paint (juce::Graphics&) override;
+private:
+    FoldProcessor& proc;
+    bool lfo;
+};
+
 class Knob : public juce::Component
 {
 public:
@@ -107,7 +117,13 @@ private:
 
     Knob driveA, charA, bias, driveB, charB;
     Knob transient, tail, focusFreq, focusGain, gate;
-    Knob sub, subGain, tone, mix, out;
+    Knob sub, subGain, highGain, tone, mix, out;
+    Knob eAtt, eHold, eDec, eSus, eDepth, lRate, lPhase, lDepth;
+    ModView envView, lfoView;
+    juce::ComboBox eDest, lDest, lShape, lSync;
+    juce::ToggleButton envOn { "Envelope" }, lfoOn { "LFO" }, lRetrig { "Retrig sul colpo" }, swapAB { "B prima di A" }, bypassBtn { "Bypass" };
+    std::vector<juce::Component*> modPage;
+    juce::TextButton pageMod { "Modulazione" };
     Knob rLevel, rSize, rDrive, rTone, rDuck, rPre, rBounce, qAmount, qDecay, qDamp, cLen, cDepth;
     juce::ComboBox cDest, cSync, cShape, cGrid;
     juce::ToggleButton cSnap { "Snap" }, cPencil { "Matita" };
@@ -118,7 +134,7 @@ private:
     CurveEditor curveEd;
     juce::ComboBox rSync, qKey, qOct, qChord;
     juce::ToggleButton rumbleOn { "Rumble Engine" }, resoOn { "Risonanza in tonalita" }, curveOn { "Drive sul colpo" };
-    juce::TextButton pageMain { "Distorsione" }, pageSpecial { "Speciali" }, pageCurve { "Drive sul colpo" };
+    juce::TextButton pageMain { "Distorsione" }, pageSpecial { "Speciali" }, pageCurve { "Curva" };
     std::vector<std::unique_ptr<CA>> extraCombo;
     std::vector<std::unique_ptr<BA>> extraBtn;
     std::vector<juce::Component*> mainPage, specialPage, curvePage;

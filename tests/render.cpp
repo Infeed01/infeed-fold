@@ -66,6 +66,31 @@ int main()
     run ("curve_ramp", [&] (FoldProcessor& p) { setP (p, "curveOn", 1); p.setCurve (curve::shape (1)); setP (p, "out", 0); });
     for (int d = 0; d < 4; ++d)
         run ("curve_dest" + std::to_string (d), [&] (FoldProcessor& p) { setP (p, "curveOn", 1); setP (p, "curveDest", (float) d); setP (p, "stageB", 1); p.setCurve (curve::shape (5)); setP (p, "out", 0); });
+    {   // bypass: l'uscita deve essere identica all'ingresso (ritardato della latenza)
+        std::vector<float> ob; int Lb = run ("bypass", [&] (FoldProcessor& p) { setP (p, "bypass", 1); setP (p, "drive", 40); setP (p, "rumbleOn", 1); }, &ob);
+        double e2 = 0; for (int i = Lb + 2000; i < N; i++) e2 = std::max (e2, (double) std::abs (ob[(size_t) i] - kick[(size_t) (i - Lb)]));
+        printf ("  bypass max err: %.6f\n", e2);
+    }
+    run ("swap_BA", [&] (FoldProcessor& p) { setP (p, "stageB", 1); setP (p, "swapStages", 1); setP (p, "shapeB", 5); setP (p, "out", 0); });
+    run ("swap_AB", [&] (FoldProcessor& p) { setP (p, "stageB", 1); setP (p, "swapStages", 0); setP (p, "shapeB", 5); setP (p, "out", 0); });
+    for (int d = 0; d < 7; ++d)
+    {
+        run ("env_dest" + std::to_string (d), [&] (FoldProcessor& p) { setP (p, "envOn", 1); setP (p, "envDest", (float) d); setP (p, "envDepth", 100); setP (p, "stageB", 1); setP (p, "out", 0); });
+        run ("lfo_dest" + std::to_string (d), [&] (FoldProcessor& p) { setP (p, "lfoOn", 1); setP (p, "lfoDest", (float) d); setP (p, "lfoDepth", -100); setP (p, "lfoShape", (float) (d % 6)); setP (p, "lfoSync", (float) (d % 11)); setP (p, "out", 0); });
+    }
+    run ("high_-60_sub+12", [&] (FoldProcessor& p) { setP (p, "sub", 90); setP (p, "highGain", -60); setP (p, "subGain", 12); setP (p, "out", 0); });
+    // auto gain: volume ponderato K di uscita vs ingresso, con distorsioni molto diverse
+    for (int pr : { 1, 3, 4, 5, 7 })
+    {
+        std::vector<float> oa; int La = run ("ag_" + std::to_string (pr), [&] (FoldProcessor& p) { p.setCurrentProgram (pr); setP (p, "autoGain", 1); setP (p, "out", 0); }, &oa, true);
+        // misura semplice in stile K (shelf alte + passa alto) sull'ultima metà
+        auto kw = [&] (const std::vector<float>& v, int off) {
+            juce::dsp::IIR::Filter<float> a, b; a.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighShelf (sr, 1681.0, 0.7071, 1.585f);
+            b.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighPass (sr, 38.0, 0.5); double e = 0; int n = 0;
+            for (int i = 0; i < N - off; i++) { float y = b.processSample (a.processSample (v[(size_t) (i + off)])); if (i > N / 2) { e += y * y; n++; } }
+            return 10 * std::log10 (e / n + 1e-12); };
+        printf ("  auto gain preset %d: ingresso %.2f dB, uscita %.2f dB (diff %.2f)\n", pr, kw (kick, 0), kw (oa, La), kw (oa, La) - kw (kick, 0));
+    }
     {   // la curva si salva e si ricarica con il progetto?
         FoldProcessor a; a.setCurve (curve::shape (4)); juce::MemoryBlock mb; a.getStateInformation (mb);
         FoldProcessor b; b.setStateInformation (mb.getData(), (int) mb.getSize());
@@ -88,8 +113,11 @@ int main()
         juce::File f ("/tmp/fold2_ui.png"); f.deleteFile();
         juce::PNGImageFormat png; auto os = f.createOutputStream(); png.writeImageToStream (img, *os);
         printf ("ui %dx%d\n", img.getWidth(), img.getHeight());
-        p.setCurrentProgram (12);
-        if (auto* fe = dynamic_cast<FoldEditor*> (ed.get())) fe->showPage (2);
+        if (auto* fe = dynamic_cast<FoldEditor*> (ed.get())) fe->showPage (0);
+        auto img0 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        juce::File f0 ("/tmp/fold33_main.png"); f0.deleteFile(); auto os0 = f0.createOutputStream(); png.writeImageToStream (img0, *os0);
+        setP (p, "envOn", 1); setP (p, "lfoOn", 1);
+        if (auto* fe = dynamic_cast<FoldEditor*> (ed.get())) fe->showPage (3);
         auto img2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         juce::File f2 ("/tmp/fold3_special.png"); f2.deleteFile(); auto os2 = f2.createOutputStream(); png.writeImageToStream (img2, *os2);
     }
