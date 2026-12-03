@@ -19,7 +19,8 @@ public:
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override;
     void drawComboBox (juce::Graphics&, int w, int h, bool down, int, int, int, int, juce::ComboBox&) override;
     void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool over, bool down) override;
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return juce::Font (juce::FontOptions (15.0f, juce::Font::bold)); }
+    juce::Font getComboBoxFont (juce::ComboBox&) override { return juce::Font (juce::FontOptions (14.0f, juce::Font::bold)); }
+    juce::Font getPopupMenuFont() override { return juce::Font (juce::FontOptions (14.0f)); }
     juce::Label* createSliderTextBox (juce::Slider&) override;
 };
 
@@ -56,12 +57,22 @@ private:
     FoldProcessor& proc;
     FoldLook look;
     CurveView curve;
-    Knob drive, bias, sub, tone, mix, out;
-    juce::ComboBox shape, os;
-    juce::ToggleButton clip { "Out Clip" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAtt, osAtt;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> clipAtt;
+
+    Knob driveA, charA, bias, driveB, charB;
+    Knob transient, tail, focusFreq, focusGain, gate;
+    Knob sub, subGain, tone, mix, out;
+    juce::ComboBox modelA, modelB, presetBox, osBox, clipBox;
+    juce::ToggleButton stageB { "Stadio B" }, subMono { "Sub mono" }, autoGain { "Auto Gain" };
+
+    using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+    using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    std::unique_ptr<CA> modelAAtt, modelBAtt, osAtt, clipAtt;
+    std::unique_ptr<BA> stageBAtt, subMonoAtt, autoGainAtt;
+
+    struct Section { juce::String title; juce::Rectangle<int> area; };
+    std::vector<Section> sections;
+    juce::Rectangle<int> meterArea, infoArea;
     float shownIn = 0.0f, shownOut = 0.0f;
-    juce::Rectangle<int> meterArea;
+    int shownProgram = -1;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FoldEditor)
 };

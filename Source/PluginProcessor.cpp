@@ -3,52 +3,106 @@
 
 using APVTS = juce::AudioProcessorValueTreeState;
 
-static juce::String hzText (float v, bool offLow)
+static juce::String hzText (float v)
 {
-    if (offLow && v < 20.0f) return "Off";
-    if (! offLow && v >= 21000.0f) return "Off";
     return v >= 1000.0f ? juce::String (v / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
+}
+
+static juce::StringArray modelList()
+{
+    juce::StringArray s;
+    for (auto* n : fold::modelNames) s.add (n);
+    return s;
 }
 
 APVTS::ParameterLayout FoldProcessor::createLayout()
 {
     using namespace juce;
     std::vector<std::unique_ptr<RangedAudioParameter>> p;
+    using F = AudioParameterFloat; using A = AudioParameterFloatAttributes;
 
-    auto dbAttr = AudioParameterFloatAttributes().withLabel ("dB")
-        .withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; });
+    auto db  = A().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; });
+    auto pct = A().withLabel ("%").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " %"; });
+    auto bip = A().withStringFromValueFunction ([] (float v, int) { return (v > 0 ? "+" : "") + String (juce::roundToInt (v)) + " %"; });
+    auto ch  = A().withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v * 100.0f)) + " %"; });
 
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "drive", 1 }, "Drive",
-        NormalisableRange<float> (0.0f, 48.0f, 0.01f), 12.0f, dbAttr));
+    // --- stadio A (id originali della v1, per riaprire i progetti vecchi)
+    p.push_back (std::make_unique<F> (ParameterID { "drive", 1 }, "Drive A", NormalisableRange<float> (0.0f, 48.0f, 0.01f), 12.0f, db));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "shape", 1 }, "Model A", modelList(), 2));
+    p.push_back (std::make_unique<F> (ParameterID { "charA", 2 }, "Character A", NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.3f, ch));
+    p.push_back (std::make_unique<F> (ParameterID { "bias", 1 }, "Bias", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f,
+        A().withStringFromValueFunction ([] (float v, int) { return String (v * 100.0f, 0) + " %"; })));
 
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "shape", 1 }, "Shape",
-        StringArray { "Sine Fold", "Tri Fold", "Laser", "Tanh", "Hard Clip" }, 2));
+    // --- stadio B
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "stageB", 2 }, "Stage B", false));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "shapeB", 2 }, "Model B", modelList(), 3));
+    p.push_back (std::make_unique<F> (ParameterID { "driveB", 2 }, "Drive B", NormalisableRange<float> (0.0f, 36.0f, 0.01f), 6.0f, db));
+    p.push_back (std::make_unique<F> (ParameterID { "charB", 2 }, "Character B", NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.3f, ch));
 
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "bias", 1 }, "Bias",
-        NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f,
-        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v * 100.0f, 0) + " %"; })));
+    // --- dinamica e colore prima della distorsione
+    p.push_back (std::make_unique<F> (ParameterID { "transient", 2 }, "Transient", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, bip));
+    p.push_back (std::make_unique<F> (ParameterID { "tail", 2 }, "Tail Drive", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, bip));
+    NormalisableRange<float> focusR (40.0f, 5000.0f, 1.0f); focusR.setSkewForCentre (300.0f);
+    p.push_back (std::make_unique<F> (ParameterID { "focusFreq", 2 }, "Focus Freq", focusR, 150.0f,
+        A().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return hzText (v); })));
+    p.push_back (std::make_unique<F> (ParameterID { "focusGain", 2 }, "Focus Gain", NormalisableRange<float> (-12.0f, 18.0f, 0.1f), 0.0f, db));
 
+    // --- sub pulito
     NormalisableRange<float> subRange (0.0f, 300.0f, 1.0f); subRange.setSkewForCentre (90.0f);
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "sub", 1 }, "Sub Keep", subRange, 0.0f,
-        AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return hzText (v, true); })));
+    p.push_back (std::make_unique<F> (ParameterID { "sub", 1 }, "Sub Keep", subRange, 0.0f,
+        A().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return v < 20.0f ? String ("Off") : hzText (v); })));
+    p.push_back (std::make_unique<F> (ParameterID { "subGain", 2 }, "Sub Level", NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f, db));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "subMono", 2 }, "Sub Mono", true));
 
+    // --- uscita
     NormalisableRange<float> toneRange (800.0f, 22000.0f, 1.0f); toneRange.setSkewForCentre (5000.0f);
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tone", 1 }, "Tone", toneRange, 22000.0f,
-        AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return hzText (v, false); })));
-
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mix", 1 }, "Mix",
-        NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f,
-        AudioParameterFloatAttributes().withLabel ("%").withStringFromValueFunction ([] (float v, int) { return String (v, 0) + " %"; })));
-
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "out", 1 }, "Output",
-        NormalisableRange<float> (-24.0f, 12.0f, 0.01f), -6.0f, dbAttr));
-
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "os", 1 }, "Oversampling",
-        StringArray { "1x", "2x", "4x", "8x" }, 2));
-
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "clip", 1 }, "Out Clip", false));
+    p.push_back (std::make_unique<F> (ParameterID { "tone", 1 }, "Tone", toneRange, 22000.0f,
+        A().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return v >= 21000.0f ? String ("Off") : hzText (v); })));
+    p.push_back (std::make_unique<F> (ParameterID { "gate", 2 }, "Gate", NormalisableRange<float> (-80.0f, -10.0f, 0.1f), -80.0f,
+        A().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return v <= -79.9f ? String ("Off") : String (v, 0) + " dB"; })));
+    p.push_back (std::make_unique<F> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
+    p.push_back (std::make_unique<F> (ParameterID { "out", 1 }, "Output", NormalisableRange<float> (-24.0f, 12.0f, 0.01f), -6.0f, db));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "autoGain", 2 }, "Auto Gain", false));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "clipMode", 2 }, "Out Clip", StringArray { "Off", "Soft", "Hard" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "os", 1 }, "Oversampling", StringArray { "1x", "2x", "4x", "8x" }, 2));
 
     return { p.begin(), p.end() };
+}
+
+// ---------- preset ----------
+const std::vector<Preset>& FoldProcessor::presets()
+{
+    using M = fold::Model;
+    static const std::vector<Preset> list {
+        { "Init", { } },
+        { "Industrial Rumble", { {"shape",M::Diode},{"drive",20},{"charA",.5f},{"stageB",1},{"shapeB",M::Laser},{"driveB",8},{"charB",.4f},
+                                 {"tail",60},{"focusFreq",120},{"focusGain",6},{"sub",70},{"tone",9000},{"gate",-60} } },
+        { "Laser Punch",       { {"shape",M::Laser},{"drive",16},{"charA",.6f},{"transient",40},{"sub",60},{"tone",12000} } },
+        { "Warehouse Tail",    { {"shape",M::SineFold},{"drive",24},{"charA",.5f},{"stageB",1},{"shapeB",M::SoftClip},{"driveB",6},{"charB",.6f},
+                                 {"tail",80},{"sub",80},{"gate",-55} } },
+        { "Metal Clank",       { {"shape",M::Metal},{"drive",14},{"charA",.45f},{"stageB",1},{"shapeB",M::HardClip},{"driveB",4},{"charB",.2f},
+                                 {"transient",30},{"sub",90},{"tone",10000} } },
+        { "Crushed Concrete",  { {"shape",M::Crush},{"drive",12},{"charA",.5f},{"stageB",1},{"shapeB",M::Fuzz},{"driveB",3},{"charB",.3f},
+                                 {"sub",70},{"tone",8000} } },
+        { "Rectified Hit",     { {"shape",M::Rectify},{"drive",10},{"charA",.8f},{"stageB",1},{"shapeB",M::TriFold},{"driveB",6},{"charB",.3f},{"sub",60} } },
+        { "Fuzz Hammer",       { {"shape",M::Fuzz},{"drive",18},{"charA",.4f},{"tail",-40},{"sub",70},{"tone",7000} } },
+    };
+    return list;
+}
+
+int FoldProcessor::getNumPrograms() { return (int) presets().size(); }
+const juce::String FoldProcessor::getProgramName (int i) { return juce::isPositiveAndBelow (i, getNumPrograms()) ? presets()[(size_t) i].name : ""; }
+
+void FoldProcessor::setCurrentProgram (int index)
+{
+    if (! juce::isPositiveAndBelow (index, getNumPrograms())) return;
+    currentProgram = index;
+    // prima tutto ai valori di default, poi i valori del preset
+    for (auto* prm : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            if (r->getParameterID() != "os") r->setValueNotifyingHost (r->getDefaultValue());
+    for (auto& [id, v] : presets()[(size_t) index].values)
+        if (auto* r = apvts.getParameter (id)) r->setValueNotifyingHost (r->convertTo0to1 (v));
 }
 
 FoldProcessor::FoldProcessor()
@@ -56,11 +110,6 @@ FoldProcessor::FoldProcessor()
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
-    pDrive = apvts.getRawParameterValue ("drive"); pShape = apvts.getRawParameterValue ("shape");
-    pBias  = apvts.getRawParameterValue ("bias");  pSub   = apvts.getRawParameterValue ("sub");
-    pTone  = apvts.getRawParameterValue ("tone");  pMix   = apvts.getRawParameterValue ("mix");
-    pOut   = apvts.getRawParameterValue ("out");   pOs    = apvts.getRawParameterValue ("os");
-    pClip  = apvts.getRawParameterValue ("clip");
 }
 
 bool FoldProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -86,19 +135,24 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     juce::dsp::ProcessSpec spec { sr, (juce::uint32) maxBlock, nch };
     lowLP.prepare (spec);  lowLP.setType (juce::dsp::LinkwitzRileyFilterType::lowpass);
     highHP.prepare (spec); highHP.setType (juce::dsp::LinkwitzRileyFilterType::highpass);
-    tone.prepare (spec);   tone.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
-    tone.setResonance (0.6f);
+    tone.prepare (spec);   tone.setType (juce::dsp::StateVariableTPTFilterType::lowpass); tone.setResonance (0.6f);
+    focus.prepare (spec);  focusFreqSet = -1.0f;
     dryDelay.prepare (spec); lowDelay.prepare (spec);
 
     dryBuf.setSize ((int) nch, maxBlock); lowBuf.setSize ((int) nch, maxBlock); highBuf.setSize ((int) nch, maxBlock);
+    preGain.assign ((size_t) maxBlock, 1.0f); driveMod.assign ((size_t) maxBlock, 1.0f);
 
-    sMix.reset (sr, 0.02); sMix.setCurrentAndTargetValue (pMix->load() * 0.01f);
-    sOut.reset (sr, 0.02); sOut.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (pOut->load()));
+    for (auto* s : { &sMix, &sOut, &sSub, &sAuto }) s->reset (sr, 0.03);
+    sMix.setCurrentAndTargetValue (param ("mix") * 0.01f);
+    sOut.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("out")));
+    sSub.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("subGain")));
+    sAuto.setCurrentAndTargetValue (1.0f);
     dcR = (float) std::exp (-2.0 * juce::MathConstants<double>::pi * 8.0 / sr);
-    dcX = { 0, 0 }; dcY = { 0, 0 };
+    dcX = { 0, 0 }; dcY = { 0, 0 }; stA = {}; stB = {};
+    envDrive = envFast = envSlow = gateEnv = 0.0f; envPeak = 1e-3f; gateGain = 1.0f; eDry = eWet = 0.0f;
 
     currentOs = -1;
-    updateOversampling ((int) pOs->load());
+    updateOversampling ((int) param ("os"));
 }
 
 void FoldProcessor::updateOversampling (int index)
@@ -112,8 +166,12 @@ void FoldProcessor::updateOversampling (int index)
     dryDelay.reset(); lowDelay.reset();
     dryDelay.setDelay ((float) latency); lowDelay.setDelay ((float) latency);
     const double osRate = sr * (double) (1 << index);
-    sDrive.reset (osRate, 0.03); sDrive.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (pDrive->load()));
-    sBias.reset (osRate, 0.03);  sBias.setCurrentAndTargetValue (pBias->load());
+    for (auto* s : { &sDriveA, &sDriveB, &sBias, &sCharA, &sCharB }) s->reset (osRate, 0.03);
+    sDriveA.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("drive")));
+    sDriveB.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("driveB")));
+    sBias.setCurrentAndTargetValue (param ("bias"));
+    sCharA.setCurrentAndTargetValue (param ("charA"));
+    sCharB.setCurrentAndTargetValue (param ("charB"));
 }
 
 void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -122,7 +180,7 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear (ch, 0, buffer.getNumSamples());
 
-    updateOversampling ((int) pOs->load());
+    updateOversampling ((int) param ("os"));
 
     float pin = 0.0f;
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
@@ -138,17 +196,32 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     peakOut.store (juce::jmax (pout, peakOut.load() * 0.9f));
 }
 
+static inline float follow (float env, float x, float att, float rel) noexcept
+{
+    return x > env ? att * (env - x) + x : rel * (env - x) + x;
+}
+
 void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, int len)
 {
     const int nch = juce::jmin (buffer.getNumChannels(), dryBuf.getNumChannels(), 2);
-    const int shape = (int) pShape->load();
-    const float subF = pSub->load(), toneF = pTone->load();
-    const bool useSub = subF >= 20.0f, useTone = toneF < 21000.0f, clip = pClip->load() > 0.5f;
+    const int modelA = (int) param ("shape"), modelB = (int) param ("shapeB");
+    const bool useB = param ("stageB") > 0.5f;
+    const float subF = param ("sub"), toneF = param ("tone"), gateDb = param ("gate");
+    const bool useSub = subF >= 20.0f, useTone = toneF < 21000.0f, useGate = gateDb > -79.9f;
+    const bool subMono = param ("subMono") > 0.5f, autoGain = param ("autoGain") > 0.5f;
+    const int clipMode = (int) param ("clipMode");
+    const float trans = param ("transient") * 0.01f, tail = param ("tail") * 0.01f;
+    const float fF = param ("focusFreq"), fG = param ("focusGain");
+    const bool useFocus = std::abs (fG) > 0.05f;
 
-    sDrive.setTargetValue (juce::Decibels::decibelsToGain (pDrive->load()));
-    sBias.setTargetValue (pBias->load());
-    sMix.setTargetValue (pMix->load() * 0.01f);
-    sOut.setTargetValue (juce::Decibels::decibelsToGain (pOut->load()));
+    sDriveA.setTargetValue (juce::Decibels::decibelsToGain (param ("drive")));
+    sDriveB.setTargetValue (juce::Decibels::decibelsToGain (param ("driveB")));
+    sBias.setTargetValue (param ("bias"));
+    sCharA.setTargetValue (param ("charA"));
+    sCharB.setTargetValue (param ("charB"));
+    sMix.setTargetValue (param ("mix") * 0.01f);
+    sOut.setTargetValue (juce::Decibels::decibelsToGain (param ("out")));
+    sSub.setTargetValue (juce::Decibels::decibelsToGain (param ("subGain")));
 
     for (int ch = 0; ch < nch; ++ch)
     {
@@ -156,40 +229,103 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         highBuf.copyFrom (ch, 0, buffer, ch, start, len);
     }
 
+    // ---- inviluppi sull'ingresso: transient, tail drive, gate
+    const float k = [this] (float ms) { return (float) std::exp (-1.0 / (sr * ms * 0.001)); } (0.5f);
+    auto co = [this] (float ms) { return (float) std::exp (-1.0 / (sr * ms * 0.001)); };
+    const float aFast = k, rFast = co (30), aSlow = co (20), rSlow = co (120);
+    const float aDrv = co (2), rDrv = co (60), peakDecay = co (2000);
+    const float aGate = co (0.5f), rGate = co (40), gateThr = juce::Decibels::decibelsToGain (gateDb);
+    for (int i = 0; i < len; ++i)
+    {
+        float x = 0.0f;
+        for (int ch = 0; ch < nch; ++ch) x = juce::jmax (x, std::abs (dryBuf.getSample (ch, i)));
+        envFast = follow (envFast, x, aFast, rFast);
+        envSlow = follow (envSlow, x, aSlow, rSlow);
+        envDrive = follow (envDrive, x, aDrv, rDrv);
+        envPeak = juce::jmax (envDrive, envPeak * peakDecay, 1e-4f);
+
+        float g = 1.0f;
+        if (trans != 0.0f)
+            g = juce::jlimit (0.25f, 4.0f, std::pow ((envFast + 1e-5f) / (envSlow + 1e-5f), trans * 1.5f));
+        if (useGate)
+        {
+            const float target = x > gateThr || envDrive > gateThr ? 1.0f : 0.0f;
+            gateGain = target > gateGain ? aGate * (gateGain - target) + target : rGate * (gateGain - target) + target;
+            g *= gateGain;
+        }
+        preGain[(size_t) i] = g;
+
+        const float e = juce::jlimit (0.0f, 1.0f, envDrive / envPeak);
+        const float dB = tail >= 0.0f ? tail * 18.0f * (1.0f - e) : -tail * 18.0f * e;
+        driveMod[(size_t) i] = juce::Decibels::decibelsToGain (dB);
+    }
+    gateOpen.store (useGate ? gateGain : 1.0f);
+
     auto lowBlock  = juce::dsp::AudioBlock<float> (lowBuf).getSubsetChannelBlock (0, (size_t) nch).getSubBlock (0, (size_t) len);
     auto highBlock = juce::dsp::AudioBlock<float> (highBuf).getSubsetChannelBlock (0, (size_t) nch).getSubBlock (0, (size_t) len);
 
     if (useSub)
     {
-        // il sub resta pulito: si distorce solo sopra la frequenza scelta
         lowLP.setCutoffFrequency (subF); highHP.setCutoffFrequency (subF);
         for (int ch = 0; ch < nch; ++ch) lowBuf.copyFrom (ch, 0, dryBuf, ch, 0, len);
         lowLP.process (juce::dsp::ProcessContextReplacing<float> (lowBlock));
         highHP.process (juce::dsp::ProcessContextReplacing<float> (highBlock));
-        // il dry diventa basse + alte filtrate, così il Mix non crea cancellazioni di fase sull'incrocio
         for (int ch = 0; ch < nch; ++ch)
         {
             dryBuf.copyFrom (ch, 0, lowBuf, ch, 0, len);
             dryBuf.addFrom (ch, 0, highBuf, ch, 0, len);
         }
+        // sub: livello e mono
+        for (int i = 0; i < len; ++i)
+        {
+            const float sg = sSub.getNextValue();
+            if (subMono && nch == 2)
+            {
+                const float m = 0.5f * (lowBuf.getSample (0, i) + lowBuf.getSample (1, i)) * sg;
+                lowBuf.setSample (0, i, m); lowBuf.setSample (1, i, m);
+            }
+            else for (int ch = 0; ch < nch; ++ch) lowBuf.setSample (ch, i, lowBuf.getSample (ch, i) * sg);
+        }
     }
 
-    // distorsione, in oversampling
+    // ---- focus: EQ a campana prima della distorsione
+    if (useFocus)
+    {
+        if (fF != focusFreqSet || fG != focusGainSet)
+        {
+            *focus.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter (sr, fF, 0.9f, juce::Decibels::decibelsToGain (fG));
+            focusFreqSet = fF; focusGainSet = fG;
+        }
+        focus.process (juce::dsp::ProcessContextReplacing<float> (highBlock));
+    }
+
+    for (int ch = 0; ch < nch; ++ch)
+    {
+        auto* d = highBuf.getWritePointer (ch);
+        for (int i = 0; i < len; ++i) d[i] *= preGain[(size_t) i];
+    }
+
+    // ---- distorsione (stadio A, poi B), in oversampling
     auto* os = oversamplers[(size_t) currentOs].get();
     auto work = os ? os->processSamplesUp (highBlock) : highBlock;
-    const int wn = (int) work.getNumSamples();
+    const int wn = (int) work.getNumSamples(), factor = 1 << currentOs;
+    const float fsOs = (float) (sr * factor);
     for (int i = 0; i < wn; ++i)
     {
-        const float g = sDrive.getNextValue(), b = sBias.getNextValue();
+        const float gA = sDriveA.getNextValue() * driveMod[(size_t) (i / factor)];
+        const float b = sBias.getNextValue(), cA = sCharA.getNextValue();
+        const float gB = sDriveB.getNextValue(), cB = sCharB.getNextValue();
         for (int ch = 0; ch < nch; ++ch)
         {
             auto* d = work.getChannelPointer ((size_t) ch);
-            d[i] = fold::process (shape, d[i] * g + b);
+            float y = fold::process (modelA, d[i] * gA + b, cA, stA[(size_t) ch], fsOs);
+            if (useB) y = fold::process (modelB, y * gB, cB, stB[(size_t) ch], fsOs);
+            d[i] = y;
         }
     }
     if (os) os->processSamplesDown (highBlock);
 
-    // blocco DC (serve quando c'è Bias)
+    // ---- blocco DC e Tone
     for (int ch = 0; ch < nch; ++ch)
     {
         auto* d = highBuf.getWritePointer (ch);
@@ -197,38 +333,55 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         for (int i = 0; i < len; ++i) { const float x = d[i]; const float y = x - x1 + dcR * y1; x1 = x; y1 = y; d[i] = y; }
         dcX[(size_t) ch] = x1; dcY[(size_t) ch] = y1;
     }
-
     if (useTone)
     {
         tone.setCutoffFrequency (toneF);
         tone.process (juce::dsp::ProcessContextReplacing<float> (highBlock));
     }
 
+    // ---- somma, auto gain, mix, uscita
+    const float aE = (float) std::exp (-len / (0.3 * sr));
+    float sd = 0.0f, sw = 0.0f;
     for (int i = 0; i < len; ++i)
     {
-        const float mix = sMix.getNextValue(), outG = sOut.getNextValue();
+        const float mix = sMix.getNextValue(), outG = sOut.getNextValue(), ag = autoGain ? sAuto.getNextValue() : 1.0f;
         for (int ch = 0; ch < nch; ++ch)
         {
             dryDelay.pushSample (ch, dryBuf.getSample (ch, i));
             const float dry = dryDelay.popSample (ch);
             float wet = highBuf.getSample (ch, i);
             if (useSub) { lowDelay.pushSample (ch, lowBuf.getSample (ch, i)); wet += lowDelay.popSample (ch); }
+            sd += dry * dry; sw += wet * wet;
+            wet *= ag;
             float y = (dry + (wet - dry) * mix) * outG;
-            if (clip) y = std::tanh (y);
+            if (clipMode == 1) y = std::tanh (y);
+            else if (clipMode == 2) y = juce::jlimit (-1.0f, 1.0f, y);
             buffer.setSample (ch, start + i, y);
         }
     }
+    eDry = aE * eDry + (1.0f - aE) * sd / (float) len;
+    eWet = aE * eWet + (1.0f - aE) * sw / (float) len;
+    const float target = juce::jlimit (0.063f, 4.0f, std::sqrt ((eDry + 1e-9f) / (eWet + 1e-9f)));
+    sAuto.setTargetValue (autoGain ? target : 1.0f);
+    autoGainDb.store (autoGain ? juce::Decibels::gainToDecibels (target) : 0.0f);
 }
 
 void FoldProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (auto xml = apvts.copyState().createXml()) copyXmlToBinary (*xml, destData);
+    auto state = apvts.copyState();
+    state.setProperty ("program", currentProgram, nullptr);
+    if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
 void FoldProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
-        if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml));
+        if (xml->hasTagName (apvts.state.getType()))
+        {
+            auto vt = juce::ValueTree::fromXml (*xml);
+            currentProgram = vt.getProperty ("program", 0);
+            apvts.replaceState (vt);
+        }
 }
 
 juce::AudioProcessorEditor* FoldProcessor::createEditor() { return new FoldEditor (*this); }

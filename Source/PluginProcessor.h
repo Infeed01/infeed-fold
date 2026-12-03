@@ -4,6 +4,12 @@
 #include <array>
 #include "Shaper.h"
 
+struct Preset
+{
+    const char* name;
+    std::vector<std::pair<const char*, float>> values;
+};
+
 class FoldProcessor : public juce::AudioProcessor
 {
 public:
@@ -25,45 +31,48 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    int getNumPrograms() override;
+    int getCurrentProgram() override { return currentProgram; }
+    void setCurrentProgram (int index) override;
+    const juce::String getProgramName (int index) override;
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    static const std::vector<Preset>& presets();
     juce::AudioProcessorValueTreeState apvts;
 
-    // livelli per i meter dell'interfaccia (picco, lineare)
-    std::atomic<float> peakIn { 0.0f }, peakOut { 0.0f };
+    std::atomic<float> peakIn { 0.0f }, peakOut { 0.0f }, gateOpen { 0.0f }, autoGainDb { 0.0f };
 
 private:
     void processChunk (juce::AudioBuffer<float>& buffer, int start, int len);
     void updateOversampling (int index);
+    float param (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
 
     std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 4> oversamplers;
-    int currentOs = -1;
-    int latency = 0;
+    int currentOs = -1, latency = 0, currentProgram = 0;
 
     juce::dsp::LinkwitzRileyFilter<float> lowLP, highHP;
     juce::dsp::StateVariableTPTFilter<float> tone;
+    juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> focus;
+    float focusFreqSet = -1.0f, focusGainSet = -100.0f;
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> dryDelay { 2048 }, lowDelay { 2048 };
 
     juce::AudioBuffer<float> dryBuf, lowBuf, highBuf;
-    juce::SmoothedValue<float> sDrive, sBias;
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sMix, sOut;
+    std::vector<float> preGain, driveMod;
 
+    juce::SmoothedValue<float> sDriveA, sDriveB, sBias, sCharA, sCharB;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sMix, sOut, sSub, sAuto;
+
+    std::array<fold::State, 2> stA, stB;
     std::array<float, 2> dcX { 0, 0 }, dcY { 0, 0 };
     float dcR = 0.999f;
+    float envDrive = 0, envFast = 0, envSlow = 0, envPeak = 1e-3f, gateEnv = 0, gateGain = 0;
+    float eDry = 0, eWet = 0;
     double sr = 44100.0;
     int maxBlock = 512;
-
-    std::atomic<float>* pDrive = nullptr; std::atomic<float>* pShape = nullptr; std::atomic<float>* pBias = nullptr;
-    std::atomic<float>* pSub = nullptr;   std::atomic<float>* pTone = nullptr;  std::atomic<float>* pMix = nullptr;
-    std::atomic<float>* pOut = nullptr;   std::atomic<float>* pOs = nullptr;    std::atomic<float>* pClip = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FoldProcessor)
 };
