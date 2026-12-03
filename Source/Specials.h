@@ -5,35 +5,68 @@
 #include <cmath>
 
 // ===================== Rilevatore di colpo =====================
-// Riconosce l'attacco di ogni kick: serve al ducking del rumble e alla curva di drive.
+// Riconosce l'attacco di ogni kick: serve al ducking del rumble, alla curva di drive e alla grafica.
+// Tre bande (tutto, sopra 150 Hz, sopra 1.5 kHz): ognuna confronta il suo inviluppo con la "valle"
+// recente. Così funziona anche con kick lunghi, saturati o con coda di rumble, dove il livello
+// tra un colpo e l'altro non scende mai abbastanza.
 struct HitDetector
 {
     void prepare (double sampleRate)
     {
         sr = sampleRate;
-        aF = coef (0.3); rF = coef (8.0); aS = coef (15.0); rS = coef (150.0);
-        refractory = (int) (0.07 * sr);
+        aF = coef (0.3); rF = coef (20.0); vR = coef (40.0);
+        refractory = (int) (0.1 * sr);
+        setHP (hp[0], 150.0); setHP (hp[1], 1500.0);
         reset();
     }
-    void reset() { fast = slow = 0.0f; since = 1 << 30; }
-
-    // ritorna true sul campione in cui parte un colpo
-    bool process (float x) noexcept
+    void reset()
     {
-        fast = x > fast ? aF * (fast - x) + x : rF * (fast - x) + x;
-        slow = x > slow ? aS * (slow - x) + x : rS * (slow - x) + x;
+        for (auto& b : env) b = 0.0f;
+        for (auto& b : valley) b = 0.0f;
+        for (auto& f : hp) f.z1 = f.z2 = 0.0f;
+        since = 1 << 30;
+    }
+
+    // mono = segnale (con segno), peak = valore assoluto massimo tra i canali
+    bool process (float mono, float peak) noexcept
+    {
+        const float in[3] = { peak, std::abs (hp[0].run (mono)), std::abs (hp[1].run (mono)) };
+        bool trig = false;
+        for (int b = 0; b < 3; ++b)
+        {
+            const float x = in[b];
+            env[b] = x > env[b] ? aF * (env[b] - x) + x : rF * (env[b] - x) + x;
+            valley[b] = env[b] < valley[b] ? env[b] : vR * (valley[b] - env[b]) + env[b];
+            if (env[b] > thr[b] && env[b] > valley[b] * ratio[b] + thr[b] * 0.2f) trig = true;
+        }
         if (since < (1 << 30)) ++since;
-        if (since > refractory && fast > 0.01f && fast > slow * 1.8f + 0.002f) { since = 0; return true; }
+        if (trig && since > refractory) { since = 0; return true; }
         return false;
     }
     int samplesSinceHit() const noexcept { return since; }
 
     double sr = 44100.0;
-    float fast = 0, slow = 0, aF = 0, rF = 0, aS = 0, rS = 0;
-    int since = 1 << 30, refractory = 3000;
+    int since = 1 << 30, refractory = 4410;
 
 private:
+    struct Biquad
+    {
+        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+        float run (float x) noexcept { const float y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; }
+    };
+    void setHP (Biquad& f, double fc) const
+    {
+        const double w = 2.0 * juce::MathConstants<double>::pi * fc / sr, c = std::cos (w), al = std::sin (w) / (2.0 * 0.70710678);
+        const double a0 = 1.0 + al;
+        f.b0 = (float) ((1.0 + c) / 2.0 / a0); f.b1 = (float) (-(1.0 + c) / a0); f.b2 = f.b0;
+        f.a1 = (float) (-2.0 * c / a0); f.a2 = (float) ((1.0 - al) / a0);
+    }
     float coef (double ms) const { return (float) std::exp (-1.0 / (sr * ms * 0.001)); }
+
+    std::array<Biquad, 2> hp;
+    float env[3] {}, valley[3] {};
+    static constexpr float thr[3] = { 0.01f, 0.004f, 0.002f }, ratio[3] = { 2.2f, 3.0f, 5.0f };
+    float aF = 0, rF = 0, vR = 0;
 };
 
 // ===================== Rumble Engine =====================

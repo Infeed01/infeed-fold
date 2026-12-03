@@ -67,7 +67,6 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
         A().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return v <= -79.9f ? String ("Off") : String (v, 0) + " dB"; })));
     p.push_back (std::make_unique<F> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
     p.push_back (std::make_unique<F> (ParameterID { "out", 1 }, "Output", NormalisableRange<float> (-24.0f, 12.0f, 0.01f), -6.0f, db));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "autoGain", 2 }, "Auto Gain", false));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "clipMode", 2 }, "Out Clip", StringArray { "Off", "Soft", "Hard" }, 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "os", 1 }, "Oversampling", StringArray { "1x", "2x", "4x", "8x" }, 2));
 
@@ -360,7 +359,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     const bool useB = param ("stageB") > 0.5f;
     const float subF = param ("sub"), toneF = param ("tone"), gateDb = param ("gate");
     const bool useSub = subF >= 20.0f, useTone = toneF < 21000.0f, useGate = gateDb > -79.9f;
-    const bool subMono = param ("subMono") > 0.5f, autoGain = param ("autoGain") > 0.5f;
+    const bool subMono = param ("subMono") > 0.5f;
     const int clipMode = (int) param ("clipMode");
     const float trans = param ("transient") * 0.01f, tail = param ("tail") * 0.01f;
     const float fF = param ("focusFreq"), fG = param ("focusGain");
@@ -417,15 +416,16 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         envSlow = follow (envSlow, x, aSlow, rSlow);
         envDrive = follow (envDrive, x, aDrv, rDrv);
         envPeak = juce::jmax (envDrive, envPeak * peakDecay, 1e-4f);
+        const float mono = nch > 1 ? 0.5f * (dryBuf.getSample (0, i) + dryBuf.getSample (1, i)) : dryBuf.getSample (0, i);
         if (++scopeCount >= scopeDecim)
         {
             scopeCount = 0;
-            const float m = nch > 1 ? 0.5f * (dryBuf.getSample (0, i) + dryBuf.getSample (1, i)) : dryBuf.getSample (0, i);
+            const float m = mono;
             const int w = scopeWrite.load (std::memory_order_relaxed);
             scopeRing[(size_t) (w & (scopeSize - 1))].store (m, std::memory_order_relaxed);
             scopeWrite.store ((w + 1) & 0x3fffffff, std::memory_order_release);
         }
-        if (hit.process (x))
+        if (hit.process (mono, x))
         {
             hitFlash.store (1.0f);
             scopeHitPos.store (scopeWrite.load (std::memory_order_relaxed));
@@ -636,12 +636,11 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         rumblePeak.store (juce::jmax (rp, rumblePeak.load() * 0.9f));
     }
 
-    // ---- somma, mix, auto gain, uscita, bypass
-    float si = 0.0f, so = 0.0f;
+    // ---- somma, mix, uscita, bypass
     for (int i = 0; i < len; ++i)
     {
         const float mix = juce::jlimit (0.0f, 1.0f, sMix.getNextValue() + modBuf[mod::Mix][(size_t) i]);
-        const float outG = sOut.getNextValue(), ag = sAuto.getNextValue(), hg = sHigh.getNextValue(), bp = sBypass.getNextValue();
+        const float outG = sOut.getNextValue(), hg = sHigh.getNextValue(), bp = sBypass.getNextValue();
         for (int ch = 0; ch < nch; ++ch)
         {
             dryDelay.pushSample (ch, dryBuf.getSample (ch, i));
@@ -652,27 +651,12 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             if (useSub) { lowDelay.pushSample (ch, lowBuf.getSample (ch, i)); wet += lowDelay.popSample (ch); }
             float y = dry + (wet - dry) * mix;
             if (rumbleOn) y += rumbleOut[(size_t) i];
-            // misura del volume percepito (ponderazione K) di ingresso e uscita, per l'Auto Gain
-            const float ki = kInHP[(size_t) ch].processSample (kInShelf[(size_t) ch].processSample (raw));
-            const float ko = kOutHP[(size_t) ch].processSample (kOutShelf[(size_t) ch].processSample (y));
-            si += ki * ki; so += ko * ko;
-            y *= (autoGain ? ag : 1.0f) * outG;
+            y *= outG;
             if (clipMode == 1) y = std::tanh (y);
             else if (clipMode == 2) y = juce::jlimit (-1.0f, 1.0f, y);
             buffer.setSample (ch, start + i, y + (raw - y) * bp);
         }
     }
-    // integra ~1 s e aggiorna solo quando in ingresso c'è segnale (niente correzioni sul silenzio)
-    const float msIn = si / (float) (len * nch), msOut = so / (float) (len * nch);
-    if (msIn > 1.0e-6f)
-    {
-        const float a = (float) std::exp (-len / (1.0 * sr));
-        eIn = a * eIn + (1.0f - a) * msIn;
-        eOut = a * eOut + (1.0f - a) * msOut;
-    }
-    const float target = juce::jlimit (0.063f, 15.85f, std::sqrt ((eIn + 1e-12f) / (eOut + 1e-12f)));
-    sAuto.setTargetValue (autoGain ? target : 1.0f);
-    autoGainDb.store (autoGain ? juce::Decibels::gainToDecibels (target) : 0.0f);
 }
 
 void FoldProcessor::handleAsyncUpdate()

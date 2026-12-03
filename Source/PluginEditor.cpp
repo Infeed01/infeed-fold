@@ -445,7 +445,7 @@ FoldEditor::FoldEditor (FoldProcessor& p)
     setLookAndFeel (&look);
     for (auto* c : std::initializer_list<juce::Component*> { &curve, &driveA, &charA, &bias, &driveB, &charB, &transient, &tail,
                                                              &focusFreq, &focusGain, &gate, &sub, &subGain, &tone, &mix, &out,
-                                                             &modelA, &modelB, &presetBox, &osBox, &clipBox, &stageB, &subMono, &autoGain })
+                                                             &modelA, &modelB, &presetBox, &osBox, &clipBox, &stageB, &subMono })
         addAndMakeVisible (c);
 
     mainPage = { &driveA, &charA, &bias, &driveB, &charB, &transient, &tail, &focusFreq, &focusGain, &gate,
@@ -545,7 +545,6 @@ FoldEditor::FoldEditor (FoldProcessor& p)
     clipAtt = std::make_unique<CA> (p.apvts, "clipMode", clipBox);
     stageBAtt = std::make_unique<BA> (p.apvts, "stageB", stageB);
     subMonoAtt = std::make_unique<BA> (p.apvts, "subMono", subMono);
-    autoGainAtt = std::make_unique<BA> (p.apvts, "autoGain", autoGain);
 
     shownProgram = proc.getCurrentProgram();
     presetBox.setSelectedId (shownProgram + 1, juce::dontSendNotification);
@@ -622,11 +621,6 @@ void FoldEditor::paint (juce::Graphics& g)
     g.setColour (proc.hitFlash.load() > 0.3f ? juce::Colour (0xff7fd3ff) : ui::line);
     g.fillEllipse (hitRow.removeFromLeft (14).toFloat().withSizeKeepingCentre (9.0f, 9.0f));
     g.setColour (ui::mute); g.drawText ("Colpo", hitRow.withTrimmedLeft (4), juce::Justification::centredLeft);
-    if (proc.apvts.getRawParameterValue ("autoGain")->load() > 0.5f)
-    {
-        const float ag = proc.autoGainDb.load();
-        g.drawText ("Auto " + juce::String (ag > 0 ? "+" : "") + juce::String (ag, 1) + " dB", info.removeFromTop (20), juce::Justification::centredLeft);
-    }
 }
 
 void FoldEditor::resized()
@@ -634,7 +628,6 @@ void FoldEditor::resized()
     auto r = getLocalBounds();
     auto top = r.removeFromTop (56).reduced (20, 12);
     bypassBtn.setBounds (top.removeFromRight (80)); top.removeFromRight (8);
-    autoGain.setBounds (top.removeFromRight (96)); top.removeFromRight (8);
     clipBox.setBounds (top.removeFromRight (110)); top.removeFromRight (8);
     osBox.setBounds (top.removeFromRight (66)); top.removeFromRight (16);
     presetBox.setBounds (top.removeFromRight (190));

@@ -31,6 +31,23 @@ int main()
     msg.getDynamicObject()->setProperty ("id", "drive"); msg.getDynamicObject()->setProperty ("n", 0.5);
     br.handle (msg);
     auto t2 = juce::JSON::toString (br.makeTick(), true);
+    // conteggio colpi su kick lunghi e saturati (8 colpi a 150 BPM)
+    {
+        FoldProcessor q; q.prepareToPlay (sr, B); juce::AudioBuffer<float> b2 (2, B); double ph2 = 0; const int per = (int) (sr * 0.4);
+        for (int s = 0; s < per * 8; s += B)
+        {
+            for (int i = 0; i < B; ++i)
+            {
+                const int k = (s + i) % per; const double t = k / sr; if (k == 0) ph2 = 0;
+                const double f = 45 + 150 * std::exp (-t * 30); ph2 += 2 * M_PI * f / sr;
+                const float v = (float) (std::tanh (6.0 * std::sin (ph2) * std::exp (-t * 1.0)) * 0.9);
+                b2.setSample (0, i, v); b2.setSample (1, i, v);
+            }
+            const int before = q.hitCount.load(); q.processBlock (b2, m);
+            if (q.hitCount.load() != before) fprintf (stderr, "  hit near %.3f beats\n", (s + B - q.sinceHit.load() * sr) / per);
+        }
+        fprintf (stderr, "hits on 8 long saturated kicks: %d\n", q.hitCount.load());
+    }
     printf ("{\"init\":%s,\"tick\":%s,\"tick2\":%s}\n", initJson.toRawUTF8(), tick.toRawUTF8(), t2.toRawUTF8());
     return 0;
 }

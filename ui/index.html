@@ -93,7 +93,6 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
     <div class="tabs"><div class="tab on">Distortion</div><div class="tab">Rumble Generator</div><div class="tab">Curve</div><div class="tab">Modulation</div></div>
     <div class="grow"></div>
     <div class="lcd" id="presetLcd"><button id="pPrev" aria-label="Previous preset">◀</button><span id="pName">INIT</span><button id="pNext" aria-label="Next preset">▶</button></div>
-    <div class="sw" id="swAuto"><canvas width="68" height="88"></canvas><div class="small">Auto gain</div></div>
     <div class="bypass" id="byp" title="Click: lift the cover · click again: bypass"><div class="base"><div class="btn">BYPASS</div></div><div class="cover"></div></div>
   </div>
   <div class="hazard"></div>
@@ -105,7 +104,6 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
   </div>
   <div id="plates"></div>
   <img class="inlogo" src="logo.webp" alt="INFEED">
-  <div class="hint">drag up/down · double-click = default · Shift = fine</div>
 </div>
 <canvas id="fx"></canvas>
 <div id="loading">FORGE KICK · warming up…</div>
@@ -278,7 +276,6 @@ function build(d){
  lfoScr=screen(LF,22,164,384,170);
  ["lfoRate","lfoPhase","lfoDepth"].forEach((id,i)=>knob(LF,id,30+i*128,370));
  // --- barra in alto
- toggle(document.getElementById("swAuto"),"autoGain");
  const byp=document.getElementById("byp");
  const bypUpd=()=>{byp.classList.toggle("on",ON("bypass"));if(ON("bypass"))byp.classList.add("open")};
  byp.addEventListener("click",()=>{if(!byp.classList.contains("open")){byp.classList.add("open");return}const b=!ON("bypass");setBool("bypass",b);if(!b)setTimeout(()=>byp.classList.remove("open"),400)});
