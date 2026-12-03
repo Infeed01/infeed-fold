@@ -116,6 +116,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
 
 void FoldProcessor::rebuildLut()
 {
+    const juce::SpinLock::ScopedLockType wl (lutWriteLock);
     std::vector<curve::Node> n;
     { const juce::ScopedLock sl (curveLock); n = curveNodes; }
     const int next = 1 - lutIndex.load();
@@ -125,9 +126,11 @@ void FoldProcessor::rebuildLut()
 
 void FoldProcessor::setCurve (const std::vector<curve::Node>& nodes)
 {
+    // niente scritture sul ValueTree qui: setCurve può arrivare da qualsiasi thread (anche dall'host).
+    // La curva entra nello stato solo in getStateInformation, su una copia.
     { const juce::ScopedLock sl (curveLock); curveNodes = nodes; }
-    apvts.state.setProperty ("curve", curve::toString (nodes), nullptr);
     rebuildLut();
+    ++curveVersion;
 }
 
 // ---------- preset ----------
@@ -167,6 +170,8 @@ const juce::String FoldProcessor::getProgramName (int i) { return juce::isPositi
 void FoldProcessor::setCurrentProgram (int index)
 {
     if (! juce::isPositiveAndBelow (index, getNumPrograms())) return;
+    // alcuni host richiamano il programma corrente da soli: non deve cancellare le modifiche dell'utente
+    if (index == currentProgram) return;
     currentProgram = index;
     // prima tutto ai valori di default, poi i valori del preset
     for (auto* prm : getParameters())
@@ -220,7 +225,7 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     charMod.assign ((size_t) maxBlock, 0.0f); biasMod.assign ((size_t) maxBlock, 0.0f); preGainB.assign ((size_t) maxBlock, 1.0f);
     irTypeLoaded = -1; irSizeLoaded = -1.0f;
     irTypeWanted = (int) param ("rumbleType"); irSizeWanted = param ("rumbleSize");
-    handleAsyncUpdate(); reso.prepare (sr); reso.ensure (maxBlock);
+    loadIRNow(); reso.prepare (sr); reso.ensure (maxBlock);
     resoKeySet = resoOctSet = resoChordSet = -1;
 
     for (auto* s : { &sMix, &sOut, &sSub, &sAuto }) s->reset (sr, 0.03);
@@ -542,12 +547,26 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
 
 void FoldProcessor::handleAsyncUpdate()
 {
+    // debounce: mentre giri Size o cambi tipo non si caricano decine di IR al secondo
+    // (la coda del motore di convoluzione si riempirebbe e potrebbe rompersi)
+    startTimer (250);
+}
+
+void FoldProcessor::timerCallback()
+{
+    stopTimer();
+    loadIRNow();
+}
+
+void FoldProcessor::loadIRNow()
+{
     const int type = irTypeWanted.load(); const float size = irSizeWanted.load();
     if (type == 0) return;
     if (type == rumbleir::userType)
     {
-        juce::File f (apvts.state.getProperty ("irPath").toString());
-        if (f.existsAsFile()) rumble.loadFile (f);
+        juce::String path; { const juce::ScopedLock sl (irLock); path = irPath; }
+        juce::File f (path);
+        if (path.isNotEmpty() && f.existsAsFile()) rumble.loadFile (f);
         else rumble.loadGenerated (2, size);   // nessuna IR scelta: Warehouse
     }
     else rumble.loadGenerated (type, size);
@@ -556,17 +575,19 @@ void FoldProcessor::handleAsyncUpdate()
 
 void FoldProcessor::loadUserIR (const juce::File& f)
 {
-    apvts.state.setProperty ("irPath", f.getFullPathName(), nullptr);
+    { const juce::ScopedLock sl (irLock); irPath = f.getFullPathName(); }
     if (auto* prm = apvts.getParameter ("rumbleType"))
         prm->setValueNotifyingHost (prm->convertTo0to1 ((float) rumbleir::userType));
     irTypeWanted = rumbleir::userType; irTypeLoaded = -1;
-    handleAsyncUpdate();
+    loadIRNow();
 }
 
 void FoldProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("program", currentProgram, nullptr);
+    state.setProperty ("curve", curve::toString (getCurve()), nullptr);
+    { const juce::ScopedLock sl (irLock); state.setProperty ("irPath", irPath, nullptr); }
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
@@ -578,8 +599,8 @@ void FoldProcessor::setStateInformation (const void* data, int sizeInBytes)
             auto vt = juce::ValueTree::fromXml (*xml);
             currentProgram = vt.getProperty ("program", 0);
             apvts.replaceState (vt);
-            { const juce::ScopedLock sl (curveLock); curveNodes = curve::fromString (vt.getProperty ("curve", curve::toString (curve::flat())).toString()); }
-            rebuildLut();
+            { const juce::ScopedLock sl (irLock); irPath = vt.getProperty ("irPath", "").toString(); }
+            setCurve (curve::fromString (vt.getProperty ("curve", curve::toString (curve::flat())).toString()));
             irTypeLoaded = -1; triggerAsyncUpdate();
         }
 }

@@ -210,7 +210,7 @@ void CurveEditor::paint (juce::Graphics& g)
         {
             if (nodes[i + 1].x - nodes[i].x < 0.01f) continue;
             const auto h = handlePos (i);
-            const bool hot = (int) i == hoverHandle || (int) i == dragHandle;
+            const bool hot = (int) i == hoverHandle || (int) i == dragHandle;   // solo confronto, nessun accesso
             g.setColour (hot ? ui::ink : ui::mute.withAlpha (0.8f));
             g.drawEllipse (h.x - 4.0f, h.y - 4.0f, 8.0f, 8.0f, 1.5f);
         }
@@ -238,7 +238,7 @@ void CurveEditor::paint (juce::Graphics& g)
     if (! hover.isOrigin() && timeText && valueText)
     {
         juce::Point<float> v;
-        if (dragNode >= 0) v = { nodes[(size_t) dragNode].x, nodes[(size_t) dragNode].y };
+        if (validNode (dragNode)) v = { nodes[(size_t) dragNode].x, nodes[(size_t) dragNode].y };
         else { const auto m = fromScreen (hover); v = { m.x, curve::eval (nodes, m.x) }; }
         const juce::String t = timeText (v.x) + "   " + valueText (v.y);
         g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
@@ -278,12 +278,13 @@ void CurveEditor::paintAt (juce::Point<float> pt, bool fine)
 void CurveEditor::mouseDown (const juce::MouseEvent& e)
 {
     const bool fine = e.mods.isShiftDown() || e.mods.isCommandDown();
+    dragging = true;
     if (pencil) { paintAt (e.position, fine); return; }
     dragNode = nodeAt (e.position); dragHandle = -1;
     if (dragNode >= 0 && e.mods.isPopupMenu())
     {
         if (dragNode > 0 && dragNode < (int) nodes.size() - 1) { nodes.erase (nodes.begin() + dragNode); commit(); }
-        dragNode = -1; return;
+        resetIdx(); return;
     }
     if (dragNode < 0)
     {
@@ -304,6 +305,8 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
     const bool fine = e.mods.isShiftDown() || e.mods.isCommandDown();
     hover = e.position;
     if (pencil) { paintAt (e.position, fine); return; }
+    if (! validSeg (dragHandle)) dragHandle = -1;
+    if (! validNode (dragNode)) dragNode = -1;
     if (dragHandle >= 0)
     {
         const auto& n0 = nodes[(size_t) dragHandle]; const auto& n1 = nodes[(size_t) dragHandle + 1];
@@ -327,7 +330,7 @@ void CurveEditor::mouseDrag (const juce::MouseEvent& e)
     }
 }
 
-void CurveEditor::mouseUp (const juce::MouseEvent&) { dragNode = dragHandle = -1; repaint(); }
+void CurveEditor::mouseUp (const juce::MouseEvent&) { dragging = false; dragNode = dragHandle = -1; repaint(); }
 
 void CurveEditor::mouseMove (const juce::MouseEvent& e)
 {
@@ -342,9 +345,9 @@ void CurveEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
     if (pencil) return;
     const int n = nodeAt (e.position);
-    if (n > 0 && n < (int) nodes.size() - 1) { nodes.erase (nodes.begin() + n); commit(); return; }
+    if (n > 0 && n < (int) nodes.size() - 1) { nodes.erase (nodes.begin() + n); resetIdx(); commit(); return; }
     const int h = handleAt (e.position);
-    if (h >= 0) { nodes[(size_t) h].t = 0.0f; commit(); }
+    if (validSeg (h)) { nodes[(size_t) h].t = 0.0f; resetIdx(); commit(); }
 }
 
 // ---------- manopola ----------
@@ -507,7 +510,7 @@ void FoldEditor::paint (juce::Graphics& g)
     const int w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), "INFEED ");
     g.setColour (ui::accent); g.drawText ("FOLD", top.withTrimmedLeft (w), juce::Justification::centredLeft);
     g.setColour (ui::mute); g.setFont (juce::Font (juce::FontOptions (12.0f)));
-    g.drawText ("v3.2", top.withTrimmedLeft (w + 64), juce::Justification::centredLeft);
+    g.drawText ("v3.2.1", top.withTrimmedLeft (w + 64), juce::Justification::centredLeft);
     g.setColour (ui::line); g.drawHorizontalLine (56, 0.0f, (float) getWidth());
 
     for (auto& s : sections)
@@ -680,7 +683,8 @@ void FoldEditor::timerCallback()
     proc.hitFlash.store (proc.hitFlash.load() * 0.75f);
     if (page == 2)
     {
-        if (proc.getCurve().size() != curveEd.getNodes().size() && ! isMouseButtonDown()) curveEd.reload();
+        const int v = proc.curveVersion.load();
+        if (v != shownCurveVersion && ! curveEd.isDragging()) { shownCurveVersion = v; curveEd.reload(); }
         curveEd.repaint();
         cLen.slider.setEnabled ((int) proc.apvts.getRawParameterValue ("curveSync")->load() == 0);
     }

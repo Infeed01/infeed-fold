@@ -13,11 +13,11 @@ struct Preset
     int curveShape = 0;
 };
 
-class FoldProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
+class FoldProcessor : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::Timer
 {
 public:
     FoldProcessor();
-    ~FoldProcessor() override = default;
+    ~FoldProcessor() override { stopTimer(); cancelPendingUpdate(); }
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -52,10 +52,11 @@ public:
     // curva del Drive sul colpo (dal thread dei messaggi)
     void setCurve (const std::vector<curve::Node>& nodes);
     std::vector<curve::Node> getCurve() const { const juce::ScopedLock sl (curveLock); return curveNodes; }
+    std::atomic<int> curveVersion { 0 };
 
     // IR personale per il Rumble (dal thread dei messaggi)
     void loadUserIR (const juce::File& f);
-    juce::String getUserIRName() const { return juce::File (apvts.state.getProperty ("irPath").toString()).getFileName(); }
+    juce::String getUserIRName() const { const juce::ScopedLock sl (irLock); return irPath.isEmpty() ? juce::String() : juce::File (irPath).getFileName(); }
 
 
 private:
@@ -65,6 +66,9 @@ private:
 
     std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 4> oversamplers;
     int currentOs = -1, latency = 0, currentProgram = 0;
+    juce::SpinLock lutWriteLock;
+    juce::CriticalSection irLock;
+    juce::String irPath;   // percorso della IR personale (fuori dal ValueTree: si legge da più thread)
 
     juce::dsp::LinkwitzRileyFilter<float> lowLP, highHP;
     juce::dsp::StateVariableTPTFilter<float> tone;
@@ -91,7 +95,9 @@ private:
     std::vector<float> pulsePhase;
     std::atomic<int> irTypeLoaded { -1 }; std::atomic<float> irSizeLoaded { -1.0f };
     std::atomic<int> irTypeWanted { 0 };  std::atomic<float> irSizeWanted { 0.7f };
-    void handleAsyncUpdate() override;
+    void handleAsyncUpdate() override;   // arriva dal thread audio: fa solo partire l'attesa
+    void timerCallback() override;       // dopo una pausa nei controlli carica la IR
+    void loadIRNow();
 
     juce::SmoothedValue<float> sDriveA, sDriveB, sBias, sCharA, sCharB;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sMix, sOut, sSub, sAuto;

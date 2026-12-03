@@ -49,9 +49,10 @@ public:
     bool snap = true, pencil = false;
     std::function<juce::String (float y)> valueText;   // testo del valore nell'unità della destinazione
     std::function<juce::String (float x)> timeText;    // testo del tempo (ms o step)
-    void setNodes (std::vector<curve::Node> n) { nodes = std::move (n); proc.setCurve (nodes); repaint(); }
+    void setNodes (std::vector<curve::Node> n) { if (dragging) return; nodes = std::move (n); resetIdx(); commit(); }
     const std::vector<curve::Node>& getNodes() const { return nodes; }
-    void reload() { nodes = proc.getCurve(); repaint(); }
+    void reload() { if (dragging) return; nodes = proc.getCurve(); resetIdx(); repaint(); }
+    bool isDragging() const { return dragging; }
 
 private:
     juce::Rectangle<float> plot() const { return getLocalBounds().toFloat().reduced (46.0f, 14.0f).withTrimmedBottom (12.0f); }
@@ -64,6 +65,10 @@ private:
     float snapY (float y, bool fine) const;
     void paintAt (juce::Point<float> p, bool fine);
     void commit() { proc.setCurve (nodes); repaint(); }
+    bool validNode (int i) const { return i >= 0 && i < (int) nodes.size(); }
+    bool validSeg (int i) const { return i >= 0 && i + 1 < (int) nodes.size(); }
+    void resetIdx() { dragNode = dragHandle = hoverNode = hoverHandle = -1; }
+    bool dragging = false;
 
     FoldProcessor& proc;
     std::vector<curve::Node> nodes { curve::flat() };
@@ -128,6 +133,6 @@ private:
     std::vector<Section> sections;
     juce::Rectangle<int> meterArea, infoArea;
     float shownIn = 0.0f, shownOut = 0.0f;
-    int shownProgram = -1;
+    int shownProgram = -1, shownCurveVersion = -1;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FoldEditor)
 };
