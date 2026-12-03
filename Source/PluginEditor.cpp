@@ -580,11 +580,11 @@ void FoldEditor::paint (juce::Graphics& g)
     g.fillAll (ui::bg);
     auto top = getLocalBounds().removeFromTop (56).reduced (20, 0);
     g.setFont (juce::Font (juce::FontOptions (24.0f, juce::Font::bold)));
-    g.setColour (ui::ink); g.drawText ("INFEED", top, juce::Justification::centredLeft);
-    const int w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), "INFEED ");
-    g.setColour (ui::accent); g.drawText ("FOLD", top.withTrimmedLeft (w), juce::Justification::centredLeft);
+    g.setColour (ui::ink); g.drawText ("FORGE", top, juce::Justification::centredLeft);
+    const int w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), "FORGE ");
+    g.setColour (ui::accent); g.drawText ("KICK", top.withTrimmedLeft (w), juce::Justification::centredLeft);
     g.setColour (ui::mute); g.setFont (juce::Font (juce::FontOptions (12.0f)));
-    g.drawText ("v3.3", top.withTrimmedLeft (w + 64), juce::Justification::centredLeft);
+    g.drawText ("v3.4", top.withTrimmedLeft (w + 64), juce::Justification::centredLeft);
     g.setColour (ui::line); g.drawHorizontalLine (56, 0.0f, (float) getWidth());
 
     for (auto& s : sections)

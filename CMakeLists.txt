@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(INFEED_FOLD VERSION 3.3.0)
+project(INFEED_FOLD VERSION 3.4.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,7 +26,7 @@ juce_add_plugin(InfeedFold
     PLUGIN_MANUFACTURER_CODE Infd
     PLUGIN_CODE IfFd
     FORMATS ${FOLD_FORMATS}
-    PRODUCT_NAME "INFEED FOLD"
+    PRODUCT_NAME "FORGE KICK"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
@@ -57,13 +57,13 @@ option(FOLD_TESTS "Build offline render test" OFF)
 if(FOLD_TESTS)
     juce_add_console_app(FoldRender PRODUCT_NAME "FoldRender")
     target_sources(FoldRender PRIVATE tests/render.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
-    target_compile_definitions(FoldRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="INFEED FOLD")
+    target_compile_definitions(FoldRender PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="FORGE KICK")
     target_link_libraries(FoldRender PRIVATE juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp juce::juce_gui_basics)
 endif()
 if(FOLD_TESTS)
     juce_add_console_app(FoldFuzz PRODUCT_NAME "FoldFuzz")
     target_sources(FoldFuzz PRIVATE tests/fuzz.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
-    target_compile_definitions(FoldFuzz PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="INFEED FOLD")
+    target_compile_definitions(FoldFuzz PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="FORGE KICK")
     target_compile_options(FoldFuzz PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
     target_link_options(FoldFuzz PRIVATE -fsanitize=address,undefined)
     target_link_libraries(FoldFuzz PRIVATE juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp juce::juce_gui_basics)

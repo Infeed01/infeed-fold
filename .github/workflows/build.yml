@@ -25,23 +25,23 @@ jobs:
           set -e
           ART="build/InfeedFold_artefacts/Release"
           mkdir -p dist
-          cp -R "$ART/VST3/INFEED FOLD.vst3" dist/
-          cp -R "$ART/AU/INFEED FOLD.component" dist/
-          codesign --force --deep --sign - "dist/INFEED FOLD.vst3"
-          codesign --force --deep --sign - "dist/INFEED FOLD.component"
-          cd dist && ditto -c -k --sequesterRsrc --keepParent "INFEED FOLD.vst3" "INFEED-FOLD-VST3.zip" && ditto -c -k --sequesterRsrc --keepParent "INFEED FOLD.component" "INFEED-FOLD-AU.zip"
+          cp -R "$ART/VST3/FORGE KICK.vst3" dist/
+          cp -R "$ART/AU/FORGE KICK.component" dist/
+          codesign --force --deep --sign - "dist/FORGE KICK.vst3"
+          codesign --force --deep --sign - "dist/FORGE KICK.component"
+          cd dist && ditto -c -k --sequesterRsrc --keepParent "FORGE KICK.vst3" "FORGE-KICK-VST3.zip" && ditto -c -k --sequesterRsrc --keepParent "FORGE KICK.component" "FORGE-KICK-AU.zip"
 
       - name: Controllo Audio Unit (auval)
         run: |
           mkdir -p ~/Library/Audio/Plug-Ins/Components
-          cp -R "dist/INFEED FOLD.component" ~/Library/Audio/Plug-Ins/Components/
+          cp -R "dist/FORGE KICK.component" ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
           sleep 2
           auval -v aufx IfFd Infd
 
       - uses: actions/upload-artifact@v4
         with:
-          name: INFEED-FOLD-mac
+          name: FORGE-KICK-mac
           path: dist/*.zip
 
       - name: Pubblica i binari sul ramo "bin"
