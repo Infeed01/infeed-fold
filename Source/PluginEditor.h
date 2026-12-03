@@ -81,7 +81,10 @@ private:
     Knob driveA, charA, bias, driveB, charB;
     Knob transient, tail, focusFreq, focusGain, gate;
     Knob sub, subGain, tone, mix, out;
-    Knob rLevel, rSize, rDrive, rTone, rDuck, qAmount, qDecay, qDamp, cLen;
+    Knob rLevel, rSize, rDrive, rTone, rDuck, rPre, rBounce, qAmount, qDecay, qDamp, cLen;
+    juce::ComboBox rType, rPulse;
+    juce::TextButton loadIR { "Carica IR..." };
+    std::unique_ptr<juce::FileChooser> chooser;
     CurveEditor curveEd;
     juce::ComboBox rSync, qKey, qOct, qChord;
     juce::ToggleButton rumbleOn { "Rumble Engine" }, resoOn { "Risonanza in tonalita" }, curveOn { "Drive sul colpo" };

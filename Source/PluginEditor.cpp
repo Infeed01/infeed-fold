@@ -233,6 +233,7 @@ FoldEditor::FoldEditor (FoldProcessor& p)
       mix (p.apvts, "mix", "Mix"), out (p.apvts, "out", "Output"),
       rLevel (p.apvts, "rumbleLevel", "Level"), rSize (p.apvts, "rumbleSize", "Size"), rDrive (p.apvts, "rumbleDrive", "Drive"),
       rTone (p.apvts, "rumbleTone", "Tone"), rDuck (p.apvts, "rumbleDuck", "Duck"),
+      rPre (p.apvts, "rumblePre", "Pre-delay"), rBounce (p.apvts, "rumbleBounce", "Bounce"),
       qAmount (p.apvts, "resoAmount", "Amount"), qDecay (p.apvts, "resoDecay", "Decay"), qDamp (p.apvts, "resoDamp", "Damp"),
       cLen (p.apvts, "curveLen", "Length"), curveEd (p)
 {
@@ -244,17 +245,25 @@ FoldEditor::FoldEditor (FoldProcessor& p)
 
     mainPage = { &driveA, &charA, &bias, &driveB, &charB, &transient, &tail, &focusFreq, &focusGain, &gate,
                  &sub, &subGain, &tone, &mix, &out, &modelA, &modelB, &stageB, &subMono };
-    specialPage = { &rLevel, &rSize, &rDrive, &rTone, &rDuck, &qAmount, &qDecay, &qDamp, &cLen, &curveEd,
+    specialPage = { &rPre, &rBounce, &rType, &rPulse, &loadIR, &rLevel, &rSize, &rDrive, &rTone, &rDuck, &qAmount, &qDecay, &qDamp, &cLen, &curveEd,
                     &rSync, &qKey, &qOct, &qChord, &rumbleOn, &resoOn, &curveOn };
     for (auto* c : specialPage) addChildComponent (c);
     addAndMakeVisible (pageMain); addAndMakeVisible (pageSpecial);
     pageMain.setClickingTogglesState (false); pageSpecial.setClickingTogglesState (false);
     pageMain.onClick = [this] { showPage (0); }; pageSpecial.onClick = [this] { showPage (1); };
     rSync.addItemList ({ "Duck 1/16", "Duck 1/8", "Duck 1/4", "Duck 1/2" }, 1);
+    { juce::StringArray t; for (auto* n : rumbleir::typeNames) t.add (n); rType.addItemList (t, 1); }
+    rPulse.addItemList ({ "Pulse Off", "Pulse 1/8", "Pulse 1/16", "Pulse 1/16T", "Pulse 1/32" }, 1);
+    loadIR.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Scegli una IR (WAV o AIFF)", juce::File::getSpecialLocation (juce::File::userHomeDirectory), "*.wav;*.aif;*.aiff");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [this] (const juce::FileChooser& fc) { auto f = fc.getResult(); if (f.existsAsFile()) { proc.loadUserIR (f); repaint(); } });
+    };
     qKey.addItemList ({ "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 1);
     qOct.addItemList ({ "Ott 1", "Ott 2", "Ott 3", "Ott 4" }, 1);
     qChord.addItemList ({ "Root", "Root + 5th", "Root + Oct", "Minor", "Major" }, 1);
-    for (auto [box, id] : std::initializer_list<std::pair<juce::ComboBox*, const char*>> { { &rSync, "rumbleSync" }, { &qKey, "resoKey" }, { &qOct, "resoOct" }, { &qChord, "resoChord" } })
+    for (auto [box, id] : std::initializer_list<std::pair<juce::ComboBox*, const char*>> { { &rType, "rumbleType" }, { &rPulse, "rumblePulse" }, { &rSync, "rumbleSync" }, { &qKey, "resoKey" }, { &qOct, "resoOct" }, { &qChord, "resoChord" } })
         extraCombo.push_back (std::make_unique<CA> (p.apvts, id, *box));
     for (auto [b, id] : std::initializer_list<std::pair<juce::ToggleButton*, const char*>> { { &rumbleOn, "rumbleOn" }, { &resoOn, "resoOn" }, { &curveOn, "curveOn" } })
         extraBtn.push_back (std::make_unique<BA> (p.apvts, id, *b));
@@ -305,7 +314,7 @@ void FoldEditor::paint (juce::Graphics& g)
     const int w = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), "INFEED ");
     g.setColour (ui::accent); g.drawText ("FOLD", top.withTrimmedLeft (w), juce::Justification::centredLeft);
     g.setColour (ui::mute); g.setFont (juce::Font (juce::FontOptions (12.0f)));
-    g.drawText ("v3", top.withTrimmedLeft (w + 64), juce::Justification::centredLeft);
+    g.drawText ("v3.1", top.withTrimmedLeft (w + 64), juce::Justification::centredLeft);
     g.setColour (ui::line); g.drawHorizontalLine (56, 0.0f, (float) getWidth());
 
     for (auto& s : sections)
@@ -420,8 +429,12 @@ void FoldEditor::resized()
         sections.push_back ({ "", s1, 1 }); sections.push_back ({ "", s2, 1 }); sections.push_back ({ "", s3, 1 });
 
         auto in1 = s1.reduced (10, 8); auto h1 = in1.removeFromTop (22);
-        rumbleOn.setBounds (h1.removeFromLeft (140)); rSync.setBounds (h1.removeFromRight (120)); in1.removeFromTop (4);
-        knobs (in1, { &rLevel, &rSize, &rDrive, &rTone, &rDuck });
+        rumbleOn.setBounds (h1.removeFromLeft (130)); h1.removeFromLeft (8);
+        rType.setBounds (h1.removeFromLeft (140)); h1.removeFromLeft (6);
+        loadIR.setBounds (h1.removeFromLeft (96));
+        rPulse.setBounds (h1.removeFromRight (116)); h1.removeFromRight (6);
+        rSync.setBounds (h1.removeFromRight (106)); in1.removeFromTop (4);
+        knobs (in1, { &rLevel, &rSize, &rPre, &rDrive, &rTone, &rDuck, &rBounce });
 
         auto in2 = s2.reduced (10, 8); auto h2 = in2.removeFromTop (22);
         resoOn.setBounds (h2.removeFromLeft (170));
@@ -451,6 +464,12 @@ void FoldEditor::timerCallback()
     }
     proc.hitFlash.store (proc.hitFlash.load() * 0.75f);
     if (page == 1) curveEd.repaint();
+    {
+        const bool user = (int) proc.apvts.getRawParameterValue ("rumbleType")->load() == rumbleir::userType;
+        const auto nm = proc.getUserIRName();
+        const juce::String txt = user && nm.isNotEmpty() ? nm : "Carica IR...";
+        if (loadIR.getButtonText() != txt) { loadIR.setButtonText (txt); loadIR.setTooltip (nm); }
+    }
     repaint (meterArea.expanded (2));
     repaint (infoArea);
     curve.repaint();

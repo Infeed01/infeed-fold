@@ -22,7 +22,7 @@ int main()
 
     auto run = [&] (const std::string& name, std::function<void (FoldProcessor&)> cfg, std::vector<float>* outv = nullptr, bool quiet = false)
     {
-        FoldProcessor p; cfg (p); p.prepareToPlay (sr, B);
+        FoldProcessor p; cfg (p); p.prepareToPlay (sr, B); juce::Thread::sleep (getenv ("WAITIR") ? 400 : 0);
         juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer m; std::vector<float> o ((size_t) N);
         double peak = 0, rms = 0; bool bad = false;
         for (int s = 0; s < N; s += B)
@@ -59,6 +59,9 @@ int main()
     run ("gate-40", [&] (FoldProcessor& p) { setP (p, "gate", -40); setP (p, "drive", 40); setP (p, "out", 0); setP (p, "clipMode", 2); });
 
     run ("rumble_on", [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "out", 0); });
+    for (int t = 0; t < 7; ++t)
+        run ("rumble_type" + std::to_string (t), [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "rumbleType", (float) t); setP (p, "rumblePulse", 0); setP (p, "out", 0); });
+    run ("rumble_pulse16", [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "rumbleType", 6); setP (p, "rumblePulse", 2); setP (p, "rumbleBounce", 90); setP (p, "out", 0); });
     run ("reso_F_minor", [&] (FoldProcessor& p) { setP (p, "resoOn", 1); setP (p, "resoChord", 3); setP (p, "resoAmount", 100); setP (p, "resoDecay", 4000); setP (p, "resoDamp", 0); setP (p, "out", 0); });
     run ("curve_ramp", [&] (FoldProcessor& p) { setP (p, "curveOn", 1); for (int i = 0; i < 16; ++i) setP (p, ("c" + std::to_string (i)).c_str(), -24.0f + 3.2f * i); setP (p, "out", 0); });
     {   // il rilevatore trova i 4 kick?

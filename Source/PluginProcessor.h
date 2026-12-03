@@ -11,7 +11,7 @@ struct Preset
     std::vector<std::pair<const char*, float>> values;
 };
 
-class FoldProcessor : public juce::AudioProcessor
+class FoldProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     FoldProcessor();
@@ -48,6 +48,10 @@ public:
     std::atomic<float> peakIn { 0.0f }, peakOut { 0.0f }, gateOpen { 0.0f }, autoGainDb { 0.0f };
     std::atomic<float> curvePos { -1.0f }, hitFlash { 0.0f }, rumblePeak { 0.0f };
     static constexpr int curvePoints = 16;
+
+    // IR personale per il Rumble (dal thread dei messaggi)
+    void loadUserIR (const juce::File& f);
+    juce::String getUserIRName() const { return juce::File (apvts.state.getProperty ("irPath").toString()).getFileName(); }
     static float curveAt (const float* pts, float pos01);
 
 private:
@@ -71,7 +75,12 @@ private:
     RumbleEngine rumble;
     KeyResonator reso;
     int resoKeySet = -1, resoOctSet = -1, resoChordSet = -1;
-    double hostBpm = 150.0;
+    double hostBpm = 150.0, blockPpq = 0.0;
+    bool hostPlaying = false;
+    std::vector<float> pulsePhase;
+    std::atomic<int> irTypeLoaded { -1 }; std::atomic<float> irSizeLoaded { -1.0f };
+    std::atomic<int> irTypeWanted { 0 };  std::atomic<float> irSizeWanted { 0.7f };
+    void handleAsyncUpdate() override;
 
     juce::SmoothedValue<float> sDriveA, sDriveB, sBias, sCharA, sCharB;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sMix, sOut, sSub, sAuto;
