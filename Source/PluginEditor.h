@@ -41,13 +41,35 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override { hover = {}; hoverNode = hoverHandle = -1; repaint(); }
     void mouseDoubleClick (const juce::MouseEvent&) override;
+
+    int gridX = 8;
+    bool snap = true, pencil = false;
+    std::function<juce::String (float y)> valueText;   // testo del valore nell'unità della destinazione
+    std::function<juce::String (float x)> timeText;    // testo del tempo (ms o step)
+    void setNodes (std::vector<curve::Node> n) { nodes = std::move (n); proc.setCurve (nodes); repaint(); }
+    const std::vector<curve::Node>& getNodes() const { return nodes; }
+    void reload() { nodes = proc.getCurve(); repaint(); }
+
 private:
-    juce::Rectangle<float> plot() const { return getLocalBounds().toFloat().reduced (10.0f, 10.0f); }
-    void setFromMouse (juce::Point<float> pt);
+    juce::Rectangle<float> plot() const { return getLocalBounds().toFloat().reduced (46.0f, 14.0f).withTrimmedBottom (12.0f); }
+    juce::Point<float> toScreen (float x, float y) const;
+    juce::Point<float> fromScreen (juce::Point<float> p) const;
+    juce::Point<float> handlePos (size_t seg) const;
+    int nodeAt (juce::Point<float> p) const;
+    int handleAt (juce::Point<float> p) const;
+    float snapX (float x, bool fine) const;
+    float snapY (float y, bool fine) const;
+    void paintAt (juce::Point<float> p, bool fine);
+    void commit() { proc.setCurve (nodes); repaint(); }
+
     FoldProcessor& proc;
-    int lastIdx = -1;
-    std::array<bool, FoldProcessor::curvePoints> touched {};
+    std::vector<curve::Node> nodes { curve::flat() };
+    int dragNode = -1, dragHandle = -1, hoverNode = -1, hoverHandle = -1;
+    float handleStartT = 0, handleStartY = 0;
+    juce::Point<float> hover;
 };
 
 class Knob : public juce::Component
@@ -81,17 +103,20 @@ private:
     Knob driveA, charA, bias, driveB, charB;
     Knob transient, tail, focusFreq, focusGain, gate;
     Knob sub, subGain, tone, mix, out;
-    Knob rLevel, rSize, rDrive, rTone, rDuck, rPre, rBounce, qAmount, qDecay, qDamp, cLen;
+    Knob rLevel, rSize, rDrive, rTone, rDuck, rPre, rBounce, qAmount, qDecay, qDamp, cLen, cDepth;
+    juce::ComboBox cDest, cSync, cShape, cGrid;
+    juce::ToggleButton cSnap { "Snap" }, cPencil { "Matita" };
+    juce::TextButton cInvert { "Inverti" }, cMirror { "Specchia" }, cClear { "Azzera" };
     juce::ComboBox rType, rPulse;
     juce::TextButton loadIR { "Carica IR..." };
     std::unique_ptr<juce::FileChooser> chooser;
     CurveEditor curveEd;
     juce::ComboBox rSync, qKey, qOct, qChord;
     juce::ToggleButton rumbleOn { "Rumble Engine" }, resoOn { "Risonanza in tonalita" }, curveOn { "Drive sul colpo" };
-    juce::TextButton pageMain { "Distorsione" }, pageSpecial { "Speciali" };
+    juce::TextButton pageMain { "Distorsione" }, pageSpecial { "Speciali" }, pageCurve { "Drive sul colpo" };
     std::vector<std::unique_ptr<CA>> extraCombo;
     std::vector<std::unique_ptr<BA>> extraBtn;
-    std::vector<juce::Component*> mainPage, specialPage;
+    std::vector<juce::Component*> mainPage, specialPage, curvePage;
     int page = 0;
     juce::ComboBox modelA, modelB, presetBox, osBox, clipBox;
     juce::ToggleButton stageB { "Stadio B" }, subMono { "Sub mono" }, autoGain { "Auto Gain" };

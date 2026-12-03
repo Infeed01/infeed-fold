@@ -63,7 +63,14 @@ int main()
         run ("rumble_type" + std::to_string (t), [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "rumbleType", (float) t); setP (p, "rumblePulse", 0); setP (p, "out", 0); });
     run ("rumble_pulse16", [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "rumbleType", 6); setP (p, "rumblePulse", 2); setP (p, "rumbleBounce", 90); setP (p, "out", 0); });
     run ("reso_F_minor", [&] (FoldProcessor& p) { setP (p, "resoOn", 1); setP (p, "resoChord", 3); setP (p, "resoAmount", 100); setP (p, "resoDecay", 4000); setP (p, "resoDamp", 0); setP (p, "out", 0); });
-    run ("curve_ramp", [&] (FoldProcessor& p) { setP (p, "curveOn", 1); for (int i = 0; i < 16; ++i) setP (p, ("c" + std::to_string (i)).c_str(), -24.0f + 3.2f * i); setP (p, "out", 0); });
+    run ("curve_ramp", [&] (FoldProcessor& p) { setP (p, "curveOn", 1); p.setCurve (curve::shape (1)); setP (p, "out", 0); });
+    for (int d = 0; d < 4; ++d)
+        run ("curve_dest" + std::to_string (d), [&] (FoldProcessor& p) { setP (p, "curveOn", 1); setP (p, "curveDest", (float) d); setP (p, "stageB", 1); p.setCurve (curve::shape (5)); setP (p, "out", 0); });
+    {   // la curva si salva e si ricarica con il progetto?
+        FoldProcessor a; a.setCurve (curve::shape (4)); juce::MemoryBlock mb; a.getStateInformation (mb);
+        FoldProcessor b; b.setStateInformation (mb.getData(), (int) mb.getSize());
+        printf ("curva salvata/ricaricata: %s\n", curve::toString (a.getCurve()) == curve::toString (b.getCurve()) ? "ok" : "DIVERSA");
+    }
     {   // il rilevatore trova i 4 kick?
         FoldProcessor p; p.prepareToPlay (sr, B); juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer m; int hits = 0;
         for (int s = 0; s < N; s += B) { int n = std::min (B, N - s); buf.setSize (2, n, false, false, true);
@@ -81,8 +88,8 @@ int main()
         juce::File f ("/tmp/fold2_ui.png"); f.deleteFile();
         juce::PNGImageFormat png; auto os = f.createOutputStream(); png.writeImageToStream (img, *os);
         printf ("ui %dx%d\n", img.getWidth(), img.getHeight());
-        p.setCurrentProgram (10);
-        if (auto* fe = dynamic_cast<FoldEditor*> (ed.get())) fe->showPage (1);
+        p.setCurrentProgram (12);
+        if (auto* fe = dynamic_cast<FoldEditor*> (ed.get())) fe->showPage (2);
         auto img2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         juce::File f2 ("/tmp/fold3_special.png"); f2.deleteFile(); auto os2 = f2.createOutputStream(); png.writeImageToStream (img2, *os2);
     }

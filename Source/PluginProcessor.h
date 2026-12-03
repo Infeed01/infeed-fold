@@ -4,11 +4,13 @@
 #include <array>
 #include "Shaper.h"
 #include "Specials.h"
+#include "Curve.h"
 
 struct Preset
 {
     const char* name;
     std::vector<std::pair<const char*, float>> values;
+    int curveShape = 0;
 };
 
 class FoldProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
@@ -47,12 +49,14 @@ public:
 
     std::atomic<float> peakIn { 0.0f }, peakOut { 0.0f }, gateOpen { 0.0f }, autoGainDb { 0.0f };
     std::atomic<float> curvePos { -1.0f }, hitFlash { 0.0f }, rumblePeak { 0.0f };
-    static constexpr int curvePoints = 16;
+    // curva del Drive sul colpo (dal thread dei messaggi)
+    void setCurve (const std::vector<curve::Node>& nodes);
+    std::vector<curve::Node> getCurve() const { const juce::ScopedLock sl (curveLock); return curveNodes; }
 
     // IR personale per il Rumble (dal thread dei messaggi)
     void loadUserIR (const juce::File& f);
     juce::String getUserIRName() const { return juce::File (apvts.state.getProperty ("irPath").toString()).getFileName(); }
-    static float curveAt (const float* pts, float pos01);
+
 
 private:
     void processChunk (juce::AudioBuffer<float>& buffer, int start, int len);
@@ -71,6 +75,13 @@ private:
     juce::AudioBuffer<float> dryBuf, lowBuf, highBuf;
     std::vector<float> preGain, driveMod, rumbleIn, rumbleOut;
     std::vector<int> hitAge;
+    std::vector<float> charMod, biasMod, preGainB;
+    std::vector<curve::Node> curveNodes { curve::flat() };
+    juce::CriticalSection curveLock;
+    static constexpr int lutSize = 1024;
+    std::array<std::array<float, lutSize + 1>, 2> curveLut {};
+    std::atomic<int> lutIndex { 0 };
+    void rebuildLut();
     HitDetector hit;
     RumbleEngine rumble;
     KeyResonator reso;

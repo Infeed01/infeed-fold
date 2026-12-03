@@ -100,24 +100,34 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
     p.push_back (std::make_unique<F> (ParameterID { "resoDamp", 3 }, "Reso Damp", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 45.0f, pct));
 
-    // --- Curva di drive sul colpo
+    // --- Drive sul colpo (curva stile LFO)
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "curveOn", 3 }, "Curve On", false));
-    NormalisableRange<float> clR (40.0f, 1500.0f, 1.0f); clR.setSkewForCentre (300.0f);
+    NormalisableRange<float> clR (40.0f, 2000.0f, 1.0f); clR.setSkewForCentre (300.0f);
     p.push_back (std::make_unique<F> (ParameterID { "curveLen", 3 }, "Curve Length", clR, 350.0f,
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
-    for (int i = 0; i < curvePoints; ++i)
-        p.push_back (std::make_unique<F> (ParameterID { "c" + String (i), 3 }, "Curve " + String (i + 1),
-            NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, db));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "curveSync", 5 }, "Curve Sync",
+        StringArray { "Libera (ms)", "1/16", "1/8", "1/4", "1/2", "1 battuta" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "curveDest", 5 }, "Curve Target",
+        StringArray { "Drive A", "Character A", "Bias", "Drive B" }, 0));
+    p.push_back (std::make_unique<F> (ParameterID { "curveDepth", 5 }, "Curve Depth", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 100.0f, bip));
 
     return { p.begin(), p.end() };
 }
 
-float FoldProcessor::curveAt (const float* pts, float pos)
+void FoldProcessor::rebuildLut()
 {
-    pos = juce::jlimit (0.0f, 1.0f, pos) * (float) (curvePoints - 1);
-    const int i = juce::jmin (curvePoints - 2, (int) pos);
-    const float f = pos - (float) i;
-    return pts[i] + (pts[i + 1] - pts[i]) * f;
+    std::vector<curve::Node> n;
+    { const juce::ScopedLock sl (curveLock); n = curveNodes; }
+    const int next = 1 - lutIndex.load();
+    for (int i = 0; i <= lutSize; ++i) curveLut[(size_t) next][(size_t) i] = curve::eval (n, (float) i / (float) lutSize);
+    lutIndex.store (next);
+}
+
+void FoldProcessor::setCurve (const std::vector<curve::Node>& nodes)
+{
+    { const juce::ScopedLock sl (curveLock); curveNodes = nodes; }
+    apvts.state.setProperty ("curve", curve::toString (nodes), nullptr);
+    rebuildLut();
 }
 
 // ---------- preset ----------
@@ -145,8 +155,8 @@ const std::vector<Preset>& FoldProcessor::presets()
                                  {"rumbleType",6},{"rumblePulse",2},{"rumbleBounce",75},{"rumblePre",20} } },
         { "Tuned Steel (F)",   { {"shape",M::Laser},{"drive",14},{"charA",.4f},{"sub",70},
                                  {"resoOn",1},{"resoKey",5},{"resoOct",1},{"resoChord",1},{"resoAmount",40},{"resoDecay",700},{"resoDamp",40} } },
-        { "Shaped Hit",        { {"shape",M::SineFold},{"drive",10},{"charA",.4f},{"sub",70},{"curveOn",1},{"curveLen",350},
-                                 {"c0",-6},{"c1",0},{"c2",6},{"c3",10},{"c4",12},{"c5",12},{"c6",10},{"c7",8},{"c8",6},{"c9",4},{"c10",2},{"c11",0},{"c12",0},{"c13",0},{"c14",0},{"c15",0} } },
+        { "Shaped Hit",        { {"shape",M::SineFold},{"drive",10},{"charA",.4f},{"sub",70},{"curveOn",1},{"curveLen",350},{"curveDepth",60} }, 3 },
+        { "Bouncing Body",     { {"shape",M::Laser},{"drive",12},{"charA",.5f},{"sub",70},{"curveOn",1},{"curveSync",3},{"curveDepth",70} }, 5 },
     };
     return list;
 }
@@ -164,6 +174,7 @@ void FoldProcessor::setCurrentProgram (int index)
             if (r->getParameterID() != "os") r->setValueNotifyingHost (r->getDefaultValue());
     for (auto& [id, v] : presets()[(size_t) index].values)
         if (auto* r = apvts.getParameter (id)) r->setValueNotifyingHost (r->convertTo0to1 (v));
+    setCurve (curve::shape (presets()[(size_t) index].curveShape));
 }
 
 FoldProcessor::FoldProcessor()
@@ -171,6 +182,7 @@ FoldProcessor::FoldProcessor()
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
+    rebuildLut(); rebuildLut();
 }
 
 bool FoldProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -205,6 +217,7 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     rumbleIn.assign ((size_t) maxBlock, 0.0f); rumbleOut.assign ((size_t) maxBlock, 0.0f); hitAge.assign ((size_t) maxBlock, 1 << 30);
     hit.prepare (sr); rumble.prepare (sr, maxBlock);
     pulsePhase.assign ((size_t) maxBlock, 0.0f);
+    charMod.assign ((size_t) maxBlock, 0.0f); biasMod.assign ((size_t) maxBlock, 0.0f); preGainB.assign ((size_t) maxBlock, 1.0f);
     irTypeLoaded = -1; irSizeLoaded = -1.0f;
     irTypeWanted = (int) param ("rumbleType"); irSizeWanted = param ("rumbleSize");
     handleAsyncUpdate(); reso.prepare (sr); reso.ensure (maxBlock);
@@ -314,9 +327,13 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     const float aDrv = co (2), rDrv = co (60), peakDecay = co (2000);
     const float aGate = co (0.5f), rGate = co (40), gateThr = juce::Decibels::decibelsToGain (gateDb);
     const bool curveOn = param ("curveOn") > 0.5f;
-    float pts[curvePoints];
-    for (int c = 0; c < curvePoints; ++c) pts[c] = param (("c" + juce::String (c)).toRawUTF8());
-    const float curveLenS = param ("curveLen") * 0.001f * (float) sr;
+    static const float syncBeats[] = { 0.0f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f };
+    const int syncIdx = juce::jlimit (0, 5, (int) param ("curveSync"));
+    const float curveLenS = syncIdx == 0 ? param ("curveLen") * 0.001f * (float) sr
+                                         : syncBeats[syncIdx] * 60.0f / (float) hostBpm * (float) sr;
+    const int dest = (int) param ("curveDest");
+    const float depth = param ("curveDepth") * 0.01f;
+    const auto& lut = curveLut[(size_t) lutIndex.load()];
     for (int i = 0; i < len; ++i)
     {
         float x = 0.0f;
@@ -341,13 +358,24 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
 
         const float e = juce::jlimit (0.0f, 1.0f, envDrive / envPeak);
         const float dB = tail >= 0.0f ? tail * 18.0f * (1.0f - e) : -tail * 18.0f * e;
-        float cdb = 0.0f;
+        float cdb = 0.0f, cch = 0.0f, cbi = 0.0f, cdbB = 0.0f;
         if (curveOn)
         {
-            const float pos = (float) hitAge[(size_t) i] / curveLenS;
-            cdb = pos >= 1.0f ? pts[curvePoints - 1] : curveAt (pts, pos);
+            const float pos = juce::jmin (1.0f, (float) hitAge[(size_t) i] / juce::jmax (1.0f, curveLenS));
+            const float fi = pos * (float) lutSize; const int i0 = juce::jmin (lutSize - 1, (int) fi);
+            const float v = (lut[(size_t) i0] + (lut[(size_t) i0 + 1] - lut[(size_t) i0]) * (fi - (float) i0)) * depth;
+            switch (dest)
+            {
+                case 0: cdb = v * 24.0f; break;     // Drive A: +-24 dB
+                case 1: cch = v; break;             // Character A: +-100 %
+                case 2: cbi = v; break;             // Bias: +-100 %
+                case 3: cdbB = v * 24.0f; break;    // Drive B: +-24 dB
+                default: break;
+            }
         }
         driveMod[(size_t) i] = juce::Decibels::decibelsToGain (dB + cdb);
+        charMod[(size_t) i] = cch; biasMod[(size_t) i] = cbi;
+        preGainB[(size_t) i] = juce::Decibels::decibelsToGain (cdbB);
     }
     {
         const float pos = (float) hit.samplesSinceHit() / curveLenS;
@@ -406,9 +434,11 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     const float fsOs = (float) (sr * factor);
     for (int i = 0; i < wn; ++i)
     {
-        const float gA = sDriveA.getNextValue() * driveMod[(size_t) (i / factor)];
-        const float b = sBias.getNextValue(), cA = sCharA.getNextValue();
-        const float gB = sDriveB.getNextValue(), cB = sCharB.getNextValue();
+        const size_t bi = (size_t) (i / factor);
+        const float gA = sDriveA.getNextValue() * driveMod[bi];
+        const float b = juce::jlimit (-1.0f, 1.0f, sBias.getNextValue() + biasMod[bi]);
+        const float cA = juce::jlimit (0.0f, 1.0f, sCharA.getNextValue() + charMod[bi]);
+        const float gB = sDriveB.getNextValue() * preGainB[bi], cB = sCharB.getNextValue();
         for (int ch = 0; ch < nch; ++ch)
         {
             auto* d = work.getChannelPointer ((size_t) ch);
@@ -548,6 +578,8 @@ void FoldProcessor::setStateInformation (const void* data, int sizeInBytes)
             auto vt = juce::ValueTree::fromXml (*xml);
             currentProgram = vt.getProperty ("program", 0);
             apvts.replaceState (vt);
+            { const juce::ScopedLock sl (curveLock); curveNodes = curve::fromString (vt.getProperty ("curve", curve::toString (curve::flat())).toString()); }
+            rebuildLut();
             irTypeLoaded = -1; triggerAsyncUpdate();
         }
 }
