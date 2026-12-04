@@ -50,7 +50,7 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 .mtabs{display:flex;gap:6px;align-items:center;margin-top:14px}
 .mtabs button{all:unset;cursor:pointer;font:600 11px Oswald;letter-spacing:.05em;text-transform:uppercase;color:#9a958a;padding:3px 8px;border-radius:4px;background:#222428;border:1px solid #0c0c0d}
 .mtabs button.on{color:#fff;background:#4a120d;border-color:#7a2218}
-.leds{display:flex;flex-direction:column;gap:7px;margin-top:8px;margin-left:212px;align-items:flex-start}
+.leds{display:flex;flex-direction:row;gap:22px;margin-top:4px;justify-content:center}
 .led{display:flex;align-items:center;gap:6px}
 .led i{width:12px;height:12px;border-radius:50%;background:#3a0f0c;box-shadow:inset 0 1px 2px #000}
 .led i.on{background:radial-gradient(circle at 40% 35%,#ffd6c8,#ff3a24 45%,#8a0f08);box-shadow:0 0 12px #ff3a24}
@@ -68,13 +68,18 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 .sel{position:absolute;display:flex;align-items:center;gap:10px}
 .sel .lcd{min-width:150px;font-size:14px;padding:5px 10px}
 .hint{position:absolute;right:18px;bottom:8px;font:11px "Share Tech Mono";color:#6c6a65}
-.inlogo{position:absolute;left:40px;bottom:16px;width:165px;height:auto;pointer-events:none;filter:drop-shadow(0 2px 2px #000) drop-shadow(0 0 6px rgba(200,40,20,.25));opacity:.92}
+.inlogo{position:absolute;left:106px;bottom:12px;width:125px;height:auto;pointer-events:none;filter:drop-shadow(0 2px 2px #000) drop-shadow(0 0 6px rgba(200,40,20,.25));opacity:.92}
 .page{position:absolute;inset:0;pointer-events:none;display:none}.page.on{display:block}.page>*{pointer-events:auto}
 .scr{position:absolute;border-radius:10px;background:#080404;box-shadow:inset 0 0 24px #000,0 0 0 2px #0c0c0d,0 0 0 4px #33363b}
 .mbtn{all:unset;position:absolute;cursor:pointer;font:600 12px Oswald;letter-spacing:.06em;text-transform:uppercase;color:#d8d2c4;padding:6px 12px;border-radius:6px;
  background:linear-gradient(#3a3d42,#232528);border:1px solid #0c0c0d;box-shadow:inset 0 1px 0 #55595f,0 2px 3px #000;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mbtn:active{transform:translateY(1px)}
 .mbtn.on{background:linear-gradient(#5a1510,#3a0d0a);color:#fff;box-shadow:inset 0 1px 0 #8a2a20,0 0 10px rgba(255,43,28,.35)}
+.pill{all:unset;box-sizing:border-box;height:30px;display:inline-flex;align-items:center;gap:8px;padding:0 12px;border-radius:5px;cursor:pointer;white-space:nowrap;
+ font:600 12px Oswald;letter-spacing:.08em;text-transform:uppercase;color:#9a958a;background:linear-gradient(#2c2e32,#1b1c1f);border:1px solid #000;box-shadow:inset 0 1px 0 #44474d,0 2px 3px #000}
+.pill i{width:10px;height:10px;border-radius:50%;background:#3a0f0c;box-shadow:inset 0 1px 2px #000}
+.pill.on{color:#fff}
+.pill.on i{background:radial-gradient(circle at 40% 35%,#ffd6c8,#ff3a24 45%,#8a0f08);box-shadow:0 0 10px #ff3a24}
 .lcdl{position:absolute;font:600 10px Oswald;letter-spacing:.08em;color:var(--mute);text-transform:uppercase;white-space:nowrap}
 #artpanel{position:absolute;left:1220px;top:86px;width:240px;height:572px}
 #artpanel .frame{position:absolute;inset:0;border-radius:14px;padding:10px;background:linear-gradient(145deg,#3a3d42,#17181a);box-shadow:0 8px 20px #000,inset 0 1px 0 #555}
@@ -250,6 +255,8 @@ function toggle(el,id){const c=el.querySelector("canvas");const draw=()=>{const 
   g.fillStyle=lg;g.fillRect(-5,-30,10,30);g.beginPath();g.arc(0,-30,7,0,7);g.fill();g.restore();
   g.fillStyle=on?"#ff3a24":"#3a0f0c";if(on){g.shadowColor="#ff3a24";g.shadowBlur=10}g.beginPath();g.arc(34,78,5,0,7);g.fill();g.shadowBlur=0};
  el.addEventListener("click",()=>setBool(id,!ON(id)));ups.push(ch=>{if(ch===id||ch==="*")draw()});draw()}
+function pill(parent,id,label){const b=document.createElement("button");b.className="pill";b.innerHTML=`<i></i><span></span>`;b.lastChild.textContent=label;
+ b.onclick=()=>setBool(id,!ON(id));parent.appendChild(b);const upd=()=>b.classList.toggle("on",ON(id));ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return b}
 function addSwitch(parent,x,y,id,label){const d=document.createElement("div");d.className="sw";Object.assign(d.style,{position:"absolute",left:x+"px",top:y+"px"});
  d.innerHTML=`<canvas width="68" height="88"></canvas><div class="small">${label}</div>`;parent.appendChild(d);toggle(d,id)}
 
@@ -271,44 +278,42 @@ function build(d){
  const kRow=(pl,ids,y,x0,x1)=>ids.forEach((id,i)=>knob(pl,id,Math.round(x0+(x1-x0)*(i+.5)/ids.length-48),y));
  const bar=(pl,pos)=>{const d=document.createElement("div");Object.assign(d.style,{position:"absolute",display:"flex",gap:"14px",alignItems:"center"},pos);pl.appendChild(d);return d};
  const inBar=el=>{el.style.position="relative";el.style.left="";el.style.top="";return el};
- const SWX=w=>w-50;   // colonna degli interruttori a destra di ogni pannello
+ const RB={right:"18px",top:"10px"},RBL={right:"18px",top:"24px"};   // barra dei comandi in alto a destra (senza / con etichette)
  // --- DISTORTION
- const A=plate(336,86,520,190,"Stage A",0),B=plate(868,86,334,190,"Stage B",0),PRE=plate(336,288,520,178,"Pre-distortion",0),PP=plate(868,288,334,178,"Punch pitch",0),OUT=plate(336,478,866,180,"Sub & output",0);
- // Stage A e Pre-distortion condividono le colonne (5 colonne su 520 px)
- const col5=i=>Math.round(520*(i+.5)/5-48);
+ const LW=470,RW=384;   // colonna sinistra e destra della pagina
+ const A=plate(336,86,LW,190,"Stage A",0),B=plate(336+LW+12,86,RW,190,"Stage B",0),PRE=plate(336,288,LW,178,"Pre-distortion",0),PP=plate(336+LW+12,288,RW,178,"Punch pitch",0),OUT=plate(336,478,866,180,"Sub & output",0);
+ // Stage A e Pre-distortion condividono le colonne (5 colonne)
+ const col5=i=>Math.round(LW*(i+.5)/5-48);
  knob(A,"drive",col5(0),52);knob(A,"charA",col5(2),52);knob(A,"bias",col5(4),52);
- inBar(lcdSel(bar(A,{right:"18px",top:"10px"}),0,0,130,"shape"));
+ inBar(lcdSel(bar(A,RB),0,0,130,"shape"));
  ["transient","tail","focusFreq","focusGain","gate"].forEach((id,i)=>knob(PRE,id,col5(i),44));
- inBar(lcdSel(bar(PRE,{right:"18px",top:"10px"}),0,0,84,"focusType","",["PEAK","LOW CUT","HIGH CUT","BAND"])).title="Focus: bell EQ (Peak) or a filter before the distortion. In filter modes Focus dB sets the resonance.";
- // Stage B e Punch pitch: stessa colonna di interruttori a destra, selettore allineato a destra
- kRow(B,["driveB","charB"],52,0,SWX(334));
- inBar(lcdSel(bar(B,{right:"56px",top:"10px"}),0,0,96,"shapeB"));
- addSwitch(B,SWX(334),8,"stageB","On");addSwitch(B,SWX(334),100,"swapStages","B→A");
- kRow(PP,["pitchSemi","pitchGlide","pitchMix"],44,0,SWX(334));
- inBar(lcdSel(bar(PP,{right:"56px",top:"10px"}),0,0,62,"pitchMode","",["REPITCH","FREQ SH"])).title="Repitch: replays the punch faster/slower (adds a small compensated latency). Freq shift: metallic, no latency.";
- addSwitch(PP,SWX(334),8,"pitchOn","On");addSwitch(PP,SWX(334),100,"pitchPos","Post");
- kRow(OUT,["sub","subGain","highGain","tone","mix","out"],44,0,SWX(866));
- {const br=bar(OUT,{right:"56px",top:"10px"});
+ inBar(lcdSel(bar(PRE,RB),0,0,84,"focusType","",["PEAK","LOW CUT","HIGH CUT","BAND"])).title="Focus: bell EQ (Peak) or a filter before the distortion. In filter modes Focus dB sets the resonance.";
+ // Stage B e Punch pitch: selettore + ON in alto, interruttore secondario a destra all'altezza dei knob
+ kRow(B,["driveB","charB"],52,0,RW-100);
+ {const br=bar(B,RB);inBar(lcdSel(br,0,0,74,"shapeB"));pill(br,"stageB","On")}
+ {const br=bar(B,{right:"18px",top:"104px"});pill(br,"swapStages","B→A").title="Swap the order: Stage B before Stage A"}
+ kRow(PP,["pitchSemi","pitchGlide","pitchMix"],44,0,RW-100);
+ {const br=bar(PP,RB);inBar(lcdSel(br,0,0,62,"pitchMode","",["REPITCH","FREQ SH"])).title="Repitch: replays the punch faster/slower (adds a small compensated latency). Freq shift: metallic, no latency.";pill(br,"pitchOn","On")}
+ {const br=bar(PP,{right:"18px",top:"96px"});pill(br,"pitchPos","Post").title="Off = before the distortion, On = after"}
+ kRow(OUT,["sub","subGain","highGain","tone","mix","out"],44,0,866);
+ {const br=bar(OUT,RB);
   inBar(lcdSel(br,0,0,96,"os","",["OS 1X","OS 2X","OS 4X","OS 8X"])).title="Oversampling";
-  inBar(lcdSel(br,0,0,110,"clipMode","",["CLIP OFF","SOFT CLIP","HARD CLIP"])).title="Output clipper"}
- addSwitch(OUT,SWX(866),8,"subMono","Sub mono");
+  inBar(lcdSel(br,0,0,110,"clipMode","",["CLIP OFF","SOFT CLIP","HARD CLIP"])).title="Output clipper";
+  pill(br,"subMono","Sub mono")}
  // --- RUMBLE GENERATOR
  const RU=plate(336,86,866,318,"Rumble engine",1),RE=plate(336,416,866,242,"Key resonance",1);
- addSwitch(RU,SWX(866),8,"rumbleOn","On");
- {const br=bar(RU,{right:"70px",top:"24px"});
-  inBar(lcdSel(br,0,0,170,"rumbleType","Reverb type"));
+ {const br=bar(RU,RBL);br.style.gap="12px";
+  inBar(lcdSel(br,0,0,140,"rumbleType","Reverb type"));
   irBtn=mbtn(br,0,0,irName||"Load IR...",()=>send({t:"loadIR"}));inBar(irBtn);irBtn.title="Load your own impulse response (WAV/AIFF)";irBtn.style.maxWidth="110px";
-  inBar(lcdSel(br,0,0,70,"rumbleSync","Duck"));inBar(lcdSel(br,0,0,70,"rumblePulse","Pulse"))}
+  inBar(lcdSel(br,0,0,70,"rumbleSync","Duck"));inBar(lcdSel(br,0,0,70,"rumblePulse","Pulse"));pill(br,"rumbleOn","On")}
  kRow(RU,["rumbleLevel","rumbleSize","rumblePre","rumbleDrive","rumbleTone","rumbleDuck","rumbleBounce"],72,0,866);
  rumbleScr=screen(RU,20,206,826,96);
- addSwitch(RE,SWX(866),8,"resoOn","On");
- {const br=bar(RE,{right:"70px",top:"24px"});inBar(lcdSel(br,0,0,40,"resoKey","Key"));inBar(lcdSel(br,0,0,40,"resoOct","Octave"));inBar(lcdSel(br,0,0,130,"resoChord","Chord"))}
+ {const br=bar(RE,RBL);inBar(lcdSel(br,0,0,40,"resoKey","Key"));inBar(lcdSel(br,0,0,40,"resoOct","Octave"));inBar(lcdSel(br,0,0,130,"resoChord","Chord"));pill(br,"resoOn","On")}
  kRow(RE,["resoAmount","resoDecay","resoDamp"],80,0,390);
  keysScr=screen(RE,390,80,456,140);
  // --- CURVE
  const CV=plate(336,86,866,572,"Drive on hit",2);
- addSwitch(CV,SWX(866),8,"curveOn","On");
- {const br=bar(CV,{right:"70px",top:"24px"});inBar(lcdSel(br,0,0,130,"curveDest","Target"));inBar(lcdSel(br,0,0,90,"curveSync","Length"))}
+ {const br=bar(CV,RBL);inBar(lcdSel(br,0,0,130,"curveDest","Target"));inBar(lcdSel(br,0,0,90,"curveSync","Length"));pill(br,"curveOn","On")}
  const row2=bar(CV,{left:"26px",top:"78px"});
  {const d2=document.createElement("div");d2.className="sel";
   d2.innerHTML=`<div class="lcdl" style="top:-13px;left:2px">Shapes</div><div class="lcd" style="min-width:170px"><button aria-label="Previous">◀</button><span>${SHAPES[0]}</span><button aria-label="Next">▶</button></div>`;row2.appendChild(inBar(d2));
@@ -329,7 +334,7 @@ function build(d){
  {const cx=Math.round((732+866)/2-48);knob(CV,"curveDepth",cx,128+106-62);knob(CV,"curveLen",cx,128+318-62)}
  // --- MODULATION (i due pannelli hanno la stessa struttura)
  const EN=plate(336,86,428,572,"Envelope",3),LF=plate(774,86,428,572,"LFO",3);
- for(const [pl,on,dest] of [[EN,"envOn","envDest"],[LF,"lfoOn","lfoDest"]]){addSwitch(pl,SWX(428),8,on,"On");inBar(lcdSel(bar(pl,{right:"70px",top:"24px"}),0,0,110,dest,"Target"))}
+ for(const [pl,on,dest] of [[EN,"envOn","envDest"],[LF,"lfoOn","lfoDest"]]){const br=bar(pl,RBL);inBar(lcdSel(br,0,0,110,dest,"Target"));pill(br,on,"On")}
  envScr=screen(EN,22,84,384,190);lfoScr=screen(LF,22,84,384,190);
  kRow(EN,["envAtt","envHold","envDec"],300,0,428);kRow(EN,["envSus","envDepth"],436,428/6,428*5/6);
  kRow(LF,["lfoRate","lfoPhase","lfoDepth"],300,0,428);
