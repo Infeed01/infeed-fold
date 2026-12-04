@@ -110,6 +110,11 @@ private:
     juce::dsp::StateVariableTPTFilter<float> tone;
     juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> focus;
     float focusFreqSet = -1.0f, focusGainSet = -100.0f;
+    int focusTypeSet = -1;
+public:
+    // risonanza dei filtri del Focus: 0 dB = 0.707 (piatto), +18 dB = molto risonante
+    static float focusQ (float db) { return juce::jlimit (0.3f, 8.0f, 0.7071f * std::pow (2.0f, db / 6.0f)); }
+private:
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> dryDelay { 8192 }, lowDelay { 8192 };
 
     juce::AudioBuffer<float> dryBuf, lowBuf, highBuf;

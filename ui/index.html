@@ -50,7 +50,7 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 .mtabs{display:flex;gap:6px;align-items:center;margin-top:14px}
 .mtabs button{all:unset;cursor:pointer;font:600 11px Oswald;letter-spacing:.05em;text-transform:uppercase;color:#9a958a;padding:3px 8px;border-radius:4px;background:#222428;border:1px solid #0c0c0d}
 .mtabs button.on{color:#fff;background:#4a120d;border-color:#7a2218}
-.leds{display:flex;flex-direction:column;gap:7px;margin-top:8px;margin-left:200px;align-items:flex-start}
+.leds{display:flex;flex-direction:column;gap:7px;margin-top:8px;margin-left:212px;align-items:flex-start}
 .led{display:flex;align-items:center;gap:6px}
 .led i{width:12px;height:12px;border-radius:50%;background:#3a0f0c;box-shadow:inset 0 1px 2px #000}
 .led i.on{background:radial-gradient(circle at 40% 35%,#ffd6c8,#ff3a24 45%,#8a0f08);box-shadow:0 0 12px #ff3a24}
@@ -68,7 +68,7 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 .sel{position:absolute;display:flex;align-items:center;gap:10px}
 .sel .lcd{min-width:150px;font-size:14px;padding:5px 10px}
 .hint{position:absolute;right:18px;bottom:8px;font:11px "Share Tech Mono";color:#6c6a65}
-.inlogo{position:absolute;left:26px;bottom:14px;width:165px;height:auto;pointer-events:none;filter:drop-shadow(0 2px 2px #000) drop-shadow(0 0 6px rgba(200,40,20,.25));opacity:.92}
+.inlogo{position:absolute;left:40px;bottom:16px;width:165px;height:auto;pointer-events:none;filter:drop-shadow(0 2px 2px #000) drop-shadow(0 0 6px rgba(200,40,20,.25));opacity:.92}
 .page{position:absolute;inset:0;pointer-events:none;display:none}.page.on{display:block}.page>*{pointer-events:auto}
 .scr{position:absolute;border-radius:10px;background:#080404;box-shadow:inset 0 0 24px #000,0 0 0 2px #0c0c0d,0 0 0 4px #33363b}
 .mbtn{all:unset;position:absolute;cursor:pointer;font:600 12px Oswald;letter-spacing:.06em;text-transform:uppercase;color:#d8d2c4;padding:6px 12px;border-radius:6px;
@@ -199,7 +199,7 @@ const KS=new Image();KS.src="knob.webp";KS.onload=()=>knobs.forEach(drawKnob);
 const FR=128,FC=16,FS=192;
 function knob(parent,id,x,y){const p=PR[id];if(!p)return;const k=document.createElement("div");k.className="knob";k.style.left=x+"px";k.style.top=y+"px";
  k.innerHTML=`<div class="small">${LABEL[id]||p.name}</div><canvas width="168" height="168" aria-label="${LABEL[id]||p.name}"></canvas><div class="v"></div>`;parent.appendChild(k);
- const c=k.querySelector("canvas"),vEl=k.querySelector(".v");const o={id,c,vEl,glow:0};knobs.push(o);
+ const c=k.querySelector("canvas"),vEl=k.querySelector(".v");const o={id,c,vEl,glow:0,lab:k.querySelector(".small")};knobs.push(o);
  let sy=0,sn=0;
  c.addEventListener("pointerdown",e=>{if(e.button!==0)return;c.setPointerCapture(e.pointerId);sy=e.clientY;sn=PR[id].n;dragId=id;send({t:"begin",id})});
  c.addEventListener("pointermove",e=>{if(!c.hasPointerCapture(e.pointerId))return;const sc=(e.shiftKey?900:220)*scale;setN(id,sn+(sy-e.clientY)/sc);o.glow=1;drawKnob(o)});
@@ -213,8 +213,9 @@ function knob(parent,id,x,y){const p=PR[id];if(!p)return;const k=document.create
  vEl.addEventListener("click",()=>{if(vEl.querySelector("input"))return;const inp=document.createElement("input");inp.className="vin";inp.value=PR[id].text;vEl.textContent="";vEl.appendChild(inp);inp.focus();inp.select();
   let done=false;const close=ok=>{if(done)return;done=true;if(ok&&inp.value.trim())send({t:"setText",id,text:inp.value});inp.remove();vEl.textContent=PR[id].text};
   inp.addEventListener("keydown",e=>{e.stopPropagation();if(e.key==="Enter")close(true);else if(e.key==="Escape")close(false)});inp.addEventListener("blur",()=>close(true))});
- ups.push(ch=>{if(ch===id||ch==="*")drawKnob(o)});
+ ups.push(ch=>{if(ch===id||ch==="*"||(id==="focusGain"&&ch==="focusType"))drawKnob(o)});
  drawKnob(o);return o}
+const focusQ=db=>Math.max(.3,Math.min(8,.7071*Math.pow(2,db/6)));
 function drawKnob(o){const g=o.c.getContext("2d"),W=168,cx=84,cy=84,p=PR[o.id];g.clearRect(0,0,W,W);
  const a0=Math.PI*0.75,a1=Math.PI*2.25,n=p.n,ang=a0+n*(a1-a0);
  const R=76;g.lineCap="round";
@@ -225,7 +226,9 @@ function drawKnob(o){const g=o.c.getContext("2d"),W=168,cx=84,cy=84,p=PR[o.id];g
  if(Math.abs(ang-from)>0.01){g.beginPath();g.arc(cx,cy,R,Math.min(from,ang),Math.max(from,ang));g.stroke()}g.restore();
  const sg=g.createRadialGradient(cx+4,cy+10,20,cx+4,cy+10,70);sg.addColorStop(0,"rgba(0,0,0,.55)");sg.addColorStop(1,"rgba(0,0,0,0)");g.fillStyle=sg;g.beginPath();g.arc(cx+4,cy+10,70,0,7);g.fill();
  if(KS.complete&&KS.naturalWidth){const f=Math.round(n*(FR-1)),sx=(f%FC)*FS,sy=Math.floor(f/FC)*FS;g.drawImage(KS,sx,sy,FS,FS,cx-68,cy-68,136,136)}
- if(!o.vEl.querySelector("input"))o.vEl.textContent=p.text}
+ let txt=p.text;
+ if(o.id==="focusGain"){const filt=IX("focusType")>0;o.lab.textContent=filt?"Resonance":"Focus dB";if(filt)txt="Q "+focusQ(V("focusGain")).toFixed(2)}
+ if(!o.vEl.querySelector("input"))o.vEl.textContent=txt}
 const CH=id=>PR[id]?PR[id].choices.map(s=>s.toUpperCase()):[];
 function lcdSel(parent,x,y,w,id,label,list){const d=document.createElement("div");d.className="sel";d.style.left=x+"px";d.style.top=y+"px";
  d.innerHTML=(label?`<div class="lcdl" style="top:-13px;left:2px">${label}</div>`:"")+`<div class="lcd" style="min-width:${w}px"><button aria-label="Previous">◀</button><span></span><button aria-label="Next">▶</button></div>`;parent.appendChild(d);
@@ -264,64 +267,74 @@ function build(d){
  DESTS=CH("curveDest");
  const plates=document.getElementById("plates");
  for(let i=0;i<4;i++){const e=document.createElement("div");e.className="page"+(i?"":" on");plates.appendChild(e);pages.push(e)}
+ // --- helper di impaginazione: knob distribuiti in modo uniforme, comandi allineati
+ const kRow=(pl,ids,y,x0,x1)=>ids.forEach((id,i)=>knob(pl,id,Math.round(x0+(x1-x0)*(i+.5)/ids.length-48),y));
+ const bar=(pl,pos)=>{const d=document.createElement("div");Object.assign(d.style,{position:"absolute",display:"flex",gap:"14px",alignItems:"center"},pos);pl.appendChild(d);return d};
+ const inBar=el=>{el.style.position="relative";el.style.left="";el.style.top="";return el};
+ const SWX=w=>w-50;   // colonna degli interruttori a destra di ogni pannello
  // --- DISTORTION
  const A=plate(336,86,520,190,"Stage A",0),B=plate(868,86,334,190,"Stage B",0),PRE=plate(336,288,520,178,"Pre-distortion",0),PP=plate(868,288,334,178,"Punch pitch",0),OUT=plate(336,478,866,180,"Sub & output",0);
- knob(A,"drive",40,54);knob(A,"charA",148,54);knob(A,"bias",256,54);
- knob(B,"driveB",56,54);knob(B,"charB",184,54);
- ["transient","tail","focusFreq","focusGain","gate"].forEach((id,i)=>knob(PRE,id,12+i*100,44));
- ["pitchSemi","pitchGlide","pitchMix"].forEach((id,i)=>knob(PP,id,4+i*92,44));
- lcdSel(PP,150,10,70,"pitchMode","",["RE-PITCH","FREQ SH"]).title="Re-pitch: replays the punch faster/slower (adds a small compensated latency). Freq shift: metallic, no latency.";
- addSwitch(PP,286,8,"pitchOn","On");addSwitch(PP,286,100,"pitchPos","Post");
- ["sub","subGain","highGain","tone","mix","out"].forEach((id,i)=>knob(OUT,id,26+i*140,44));
- lcdSel(A,358,46,150,"shape");
- lcdSel(B,112,10,112,"shapeB");
- addSwitch(B,286,8,"stageB","On");addSwitch(B,286,100,"swapStages","B→A");addSwitch(OUT,800,8,"subMono","Sub mono");
- lcdSel(OUT,360,8,96,"os","",["OS 1X","OS 2X","OS 4X","OS 8X"]).title="Oversampling";
- lcdSel(OUT,540,8,110,"clipMode","",["CLIP OFF","SOFT CLIP","HARD CLIP"]).title="Output clipper";
+ // Stage A e Pre-distortion condividono le colonne (5 colonne su 520 px)
+ const col5=i=>Math.round(520*(i+.5)/5-48);
+ knob(A,"drive",col5(0),52);knob(A,"charA",col5(2),52);knob(A,"bias",col5(4),52);
+ inBar(lcdSel(bar(A,{right:"18px",top:"10px"}),0,0,130,"shape"));
+ ["transient","tail","focusFreq","focusGain","gate"].forEach((id,i)=>knob(PRE,id,col5(i),44));
+ inBar(lcdSel(bar(PRE,{right:"18px",top:"10px"}),0,0,84,"focusType","",["PEAK","LOW CUT","HIGH CUT","BAND"])).title="Focus: bell EQ (Peak) or a filter before the distortion. In filter modes Focus dB sets the resonance.";
+ // Stage B e Punch pitch: stessa colonna di interruttori a destra, selettore allineato a destra
+ kRow(B,["driveB","charB"],52,0,SWX(334));
+ inBar(lcdSel(bar(B,{right:"56px",top:"10px"}),0,0,96,"shapeB"));
+ addSwitch(B,SWX(334),8,"stageB","On");addSwitch(B,SWX(334),100,"swapStages","B→A");
+ kRow(PP,["pitchSemi","pitchGlide","pitchMix"],44,0,SWX(334));
+ inBar(lcdSel(bar(PP,{right:"56px",top:"10px"}),0,0,62,"pitchMode","",["REPITCH","FREQ SH"])).title="Repitch: replays the punch faster/slower (adds a small compensated latency). Freq shift: metallic, no latency.";
+ addSwitch(PP,SWX(334),8,"pitchOn","On");addSwitch(PP,SWX(334),100,"pitchPos","Post");
+ kRow(OUT,["sub","subGain","highGain","tone","mix","out"],44,0,SWX(866));
+ {const br=bar(OUT,{right:"56px",top:"10px"});
+  inBar(lcdSel(br,0,0,96,"os","",["OS 1X","OS 2X","OS 4X","OS 8X"])).title="Oversampling";
+  inBar(lcdSel(br,0,0,110,"clipMode","",["CLIP OFF","SOFT CLIP","HARD CLIP"])).title="Output clipper"}
+ addSwitch(OUT,SWX(866),8,"subMono","Sub mono");
  // --- RUMBLE GENERATOR
  const RU=plate(336,86,866,318,"Rumble engine",1),RE=plate(336,416,866,242,"Key resonance",1);
- addSwitch(RU,206,0,"rumbleOn","On");
- lcdSel(RU,270,24,170,"rumbleType","Reverb type");
- irBtn=mbtn(RU,494,26,irName||"Load IR...",()=>send({t:"loadIR"}));irBtn.title="Load your own impulse response (WAV/AIFF)";irBtn.style.maxWidth="92px";
- lcdSel(RU,594,24,70,"rumbleSync","Duck");
- lcdSel(RU,720,24,70,"rumblePulse","Pulse");
- ["rumbleLevel","rumbleSize","rumblePre","rumbleDrive","rumbleTone","rumbleDuck","rumbleBounce"].forEach((id,i)=>knob(RU,id,14+i*120,72));
+ addSwitch(RU,SWX(866),8,"rumbleOn","On");
+ {const br=bar(RU,{right:"70px",top:"24px"});
+  inBar(lcdSel(br,0,0,170,"rumbleType","Reverb type"));
+  irBtn=mbtn(br,0,0,irName||"Load IR...",()=>send({t:"loadIR"}));inBar(irBtn);irBtn.title="Load your own impulse response (WAV/AIFF)";irBtn.style.maxWidth="110px";
+  inBar(lcdSel(br,0,0,70,"rumbleSync","Duck"));inBar(lcdSel(br,0,0,70,"rumblePulse","Pulse"))}
+ kRow(RU,["rumbleLevel","rumbleSize","rumblePre","rumbleDrive","rumbleTone","rumbleDuck","rumbleBounce"],72,0,866);
  rumbleScr=screen(RU,20,206,826,96);
- addSwitch(RE,206,0,"resoOn","On");
- lcdSel(RE,270,24,40,"resoKey","Key");lcdSel(RE,382,24,40,"resoOct","Octave");lcdSel(RE,494,24,130,"resoChord","Chord");
- ["resoAmount","resoDecay","resoDamp"].forEach((id,i)=>knob(RE,id,14+i*120,72));
+ addSwitch(RE,SWX(866),8,"resoOn","On");
+ {const br=bar(RE,{right:"70px",top:"24px"});inBar(lcdSel(br,0,0,40,"resoKey","Key"));inBar(lcdSel(br,0,0,40,"resoOct","Octave"));inBar(lcdSel(br,0,0,130,"resoChord","Chord"))}
+ kRow(RE,["resoAmount","resoDecay","resoDamp"],80,0,390);
  keysScr=screen(RE,390,80,456,140);
  // --- CURVE
  const CV=plate(336,86,866,572,"Drive on hit",2);
- addSwitch(CV,206,0,"curveOn","On");
- lcdSel(CV,270,24,130,"curveDest","Target");lcdSel(CV,450,24,90,"curveSync","Length");
- {const d2=document.createElement("div");d2.className="sel";Object.assign(d2.style,{left:"26px",top:"76px"});
-  d2.innerHTML=`<div class="lcdl" style="top:-13px;left:2px">Shapes</div><div class="lcd" style="min-width:170px"><button aria-label="Previous">◀</button><span>${SHAPES[0]}</span><button aria-label="Next">▶</button></div>`;CV.appendChild(d2);
+ addSwitch(CV,SWX(866),8,"curveOn","On");
+ {const br=bar(CV,{right:"70px",top:"24px"});inBar(lcdSel(br,0,0,130,"curveDest","Target"));inBar(lcdSel(br,0,0,90,"curveSync","Length"))}
+ const row2=bar(CV,{left:"26px",top:"78px"});
+ {const d2=document.createElement("div");d2.className="sel";
+  d2.innerHTML=`<div class="lcdl" style="top:-13px;left:2px">Shapes</div><div class="lcd" style="min-width:170px"><button aria-label="Previous">◀</button><span>${SHAPES[0]}</span><button aria-label="Next">▶</button></div>`;row2.appendChild(inBar(d2));
   const sp=d2.querySelector("span"),[pv,nx]=d2.querySelectorAll("button");
   const go=k=>{UI.shape=(UI.shape+k+SHAPES.length)%SHAPES.length;sp.textContent=SHAPES[UI.shape];cNodes=shapeNodes(UI.shape);curveChanged(true)};
   pv.onclick=()=>go(-1);nx.onclick=()=>go(1)}
- {const d2=document.createElement("div");d2.className="sel";Object.assign(d2.style,{left:"276px",top:"76px"});
-  d2.innerHTML=`<div class="lcdl" style="top:-13px;left:2px">Grid</div><div class="lcd" style="min-width:70px"><button aria-label="Previous">◀</button><span>8</span><button aria-label="Next">▶</button></div>`;CV.appendChild(d2);
+ {const d2=document.createElement("div");d2.className="sel";
+  d2.innerHTML=`<div class="lcdl" style="top:-13px;left:2px">Grid</div><div class="lcd" style="min-width:70px"><button aria-label="Previous">◀</button><span>8</span><button aria-label="Next">▶</button></div>`;row2.appendChild(inBar(d2));
   const sp=d2.querySelector("span"),[pv,nx]=d2.querySelectorAll("button");const L=["4","8","16","32"];
   pv.onclick=()=>{UI.cGrid=(UI.cGrid+3)%4;sp.textContent=L[UI.cGrid]};nx.onclick=()=>{UI.cGrid=(UI.cGrid+1)%4;sp.textContent=L[UI.cGrid]}}
- const snapB=mbtn(CV,404,78,"Snap",b=>{UI.cSnap=!UI.cSnap;b.classList.toggle("on",UI.cSnap)});snapB.classList.add("on");
- mbtn(CV,470,78,"Pencil",b=>{UI.cPencil=!UI.cPencil;b.classList.toggle("on",UI.cPencil)});
- mbtn(CV,618,26,"Invert",()=>{cNodes.forEach(n=>n.y=-n.y);curveChanged(true)});
- mbtn(CV,696,26,"Mirror",()=>{const m=[];for(let i=cNodes.length-1;i>=0;i--)m.push({x:1-cNodes[i].x,y:cNodes[i].y,t:i>0?-cNodes[i-1].t:0});cNodes=m;curveChanged(true)});
- mbtn(CV,780,26,"Clear",()=>{cNodes=shapeNodes(0);curveChanged(true)});
- knob(CV,"curveDepth",752,150);knob(CV,"curveLen",752,330);
+ const snapB=inBar(mbtn(row2,0,0,"Snap",b=>{UI.cSnap=!UI.cSnap;b.classList.toggle("on",UI.cSnap)}));snapB.classList.add("on");
+ inBar(mbtn(row2,0,0,"Pencil",b=>{UI.cPencil=!UI.cPencil;b.classList.toggle("on",UI.cPencil)}));
+ const row2r=bar(CV,{right:"134px",top:"78px"});
+ inBar(mbtn(row2r,0,0,"Invert",()=>{cNodes.forEach(n=>n.y=-n.y);curveChanged(true)}));
+ inBar(mbtn(row2r,0,0,"Mirror",()=>{const m=[];for(let i=cNodes.length-1;i>=0;i--)m.push({x:1-cNodes[i].x,y:cNodes[i].y,t:i>0?-cNodes[i-1].t:0});cNodes=m;curveChanged(true)}));
+ inBar(mbtn(row2r,0,0,"Clear",()=>{cNodes=shapeNodes(0);curveChanged(true)}));
  curveScr=screen(CV,26,128,706,424);setupCurveEditor();
- // --- MODULATION
+ {const cx=Math.round((732+866)/2-48);knob(CV,"curveDepth",cx,128+106-62);knob(CV,"curveLen",cx,128+318-62)}
+ // --- MODULATION (i due pannelli hanno la stessa struttura)
  const EN=plate(336,86,428,572,"Envelope",3),LF=plate(774,86,428,572,"LFO",3);
- addSwitch(EN,150,0,"envOn","On");lcdSel(EN,224,24,110,"envDest","Target");
- envScr=screen(EN,22,84,384,190);
- ["envAtt","envHold","envDec"].forEach((id,i)=>knob(EN,id,30+i*128,300));["envSus","envDepth"].forEach((id,i)=>knob(EN,id,94+i*128,436));
- addSwitch(LF,92,0,"lfoOn","On");lcdSel(LF,224,24,110,"lfoDest","Target");
- lcdSel(LF,22,84,110,"lfoShape","Shape");
- lcdSel(LF,196,84,96,"lfoSync","Sync");
- tbtn(LF,22,124,"Retrig on hit","lfoRetrig");
- lfoScr=screen(LF,22,164,384,170);
- ["lfoRate","lfoPhase","lfoDepth"].forEach((id,i)=>knob(LF,id,30+i*128,370));
+ for(const [pl,on,dest] of [[EN,"envOn","envDest"],[LF,"lfoOn","lfoDest"]]){addSwitch(pl,SWX(428),8,on,"On");inBar(lcdSel(bar(pl,{right:"70px",top:"24px"}),0,0,110,dest,"Target"))}
+ envScr=screen(EN,22,84,384,190);lfoScr=screen(LF,22,84,384,190);
+ kRow(EN,["envAtt","envHold","envDec"],300,0,428);kRow(EN,["envSus","envDepth"],436,428/6,428*5/6);
+ kRow(LF,["lfoRate","lfoPhase","lfoDepth"],300,0,428);
+ {const br=bar(LF,{left:"0",right:"0",top:"478px",justifyContent:"center"});
+  inBar(lcdSel(br,0,0,110,"lfoShape","Shape"));inBar(lcdSel(br,0,0,96,"lfoSync","Sync"));inBar(tbtn(br,0,0,"Retrig on hit","lfoRetrig"))}
  // --- barra in alto
  const byp=document.getElementById("byp");
  const bypUpd=()=>{byp.classList.toggle("on",ON("bypass"));if(ON("bypass"))byp.classList.add("open")};
@@ -465,7 +478,7 @@ function drawEnv(tk){const g=envScr.getContext("2d"),W=768,H=380,on=ON("envOn");
  g.font="20px 'Share Tech Mono'";g.fillStyle="#7a3a30";g.textAlign="right";g.fillText(Math.round(tot*1000)+" ms  →  "+(CH("envDest")[IX("envDest")]||""),W-14,30);scanlines(g,W,H)}
 function lfoShape(sh,p){p-=Math.floor(p);switch(sh){case 0:return Math.sin(p*2*Math.PI);case 1:return p<.5?4*p-1:3-4*p;case 2:return 2*p-1;case 3:return 1-2*p;case 4:return p<.5?1:-1;default:{const k=Math.floor(p*8);return Math.sin(k*91.7)*0.9}}}
 const LFOB=[0,4,2,1,.5,.25,.125,1/3,1/6,8,16];
-function drawLfo(){const g=lfoScr.getContext("2d"),W=768,H=340,on=ON("lfoOn"),sh=IX("lfoShape"),sy=IX("lfoSync");g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);gridLines(g,W,H,8,4);
+function drawLfo(){const g=lfoScr.getContext("2d"),W=lfoScr.width,H=lfoScr.height,on=ON("lfoOn"),sh=IX("lfoShape"),sy=IX("lfoSync");g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);gridLines(g,W,H,8,4);
  const path=new Path2D();for(let i=0;i<=W;i+=2){const x=i/W*2,y=H/2-lfoShape(sh,x)*(H*.4);i?path.lineTo(i,y):path.moveTo(i,y)}
  glowLine(g,on?"#ff4a2a":"#6a5a55",4,on?16:0);g.stroke(path);g.shadowBlur=0;
  const hz=sy===0?V("lfoRate"):bpm/60/LFOB[sy];const ph=(lfoPh+hz*(performance.now()/1000-tickT))%1;
@@ -545,7 +558,7 @@ function nixie(m,x,y){const g=mg;const d=Math.max(-60,Math.min(6,toDb(m.pk))),tx
  const f=Math.max(0,Math.min(1,(toDb(m.v)+48)/54));g.fillStyle="#2a0c09";g.fillRect(x,y+120,134,6);g.fillStyle="#ff4a25";g.shadowColor="#ff4a25";g.shadowBlur=8;g.fillRect(x,y+120,134*f,6);g.shadowBlur=0}
 function drawMeters(){mg.clearRect(0,0,600,300);mg.textAlign="left";
  if(meterStyle===1){ledColumn(vu[0],170,20,70,240);ledColumn(vu[1],360,20,70,240)}
- else{nixie(vu[0],20,60);nixie(vu[1],320,60)}}
+ else{nixie(vu[0],82,60);nixie(vu[1],380,60)}}
 
 // ================= scintille =================
 const fx=document.getElementById("fx");fx.width=1472*2;fx.height=680*2;const fg=fx.getContext("2d");let sparks=[];

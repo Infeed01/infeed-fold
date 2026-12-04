@@ -49,6 +49,9 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "focusFreq", 2 }, "Focus Freq", focusR, 150.0f,
         A().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return hzText (v); })));
     p.push_back (std::make_unique<F> (ParameterID { "focusGain", 2 }, "Focus Gain", NormalisableRange<float> (-12.0f, 18.0f, 0.1f), 0.0f, db));
+    // tipo del Focus: campana (com'era) oppure filtro prima della distorsione; nei filtri "Focus dB" fa da risonanza
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "focusType", 8 }, "Focus Type",
+                                                         StringArray { "Peak", "Low cut", "High cut", "Band" }, 0));
 
     // --- Punch Pitch (sopra il Sub keep)
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "pitchOn", 7 }, "Pitch On", false));
@@ -524,7 +527,8 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     const int clipMode = (int) param ("clipMode");
     const float trans = param ("transient") * 0.01f, tail = param ("tail") * 0.01f;
     const float fF = param ("focusFreq"), fG = param ("focusGain");
-    const bool useFocus = std::abs (fG) > 0.05f;
+    const int fT = (int) param ("focusType");
+    const bool useFocus = fT != 0 || std::abs (fG) > 0.05f;
 
     sDriveA.setTargetValue (juce::Decibels::decibelsToGain (param ("drive")));
     sDriveB.setTargetValue (juce::Decibels::decibelsToGain (param ("driveB")));
@@ -707,10 +711,19 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     // ---- focus: EQ a campana prima della distorsione
     if (useFocus)
     {
-        if (fF != focusFreqSet || fG != focusGainSet)
+        if (fF != focusFreqSet || fG != focusGainSet || fT != focusTypeSet)
         {
-            *focus.state = *juce::dsp::IIR::Coefficients<float>::makePeakFilter (sr, fF, 0.9f, juce::Decibels::decibelsToGain (fG));
-            focusFreqSet = fF; focusGainSet = fG;
+            using Co = juce::dsp::IIR::Coefficients<float>;
+            const float q = focusQ (fG);
+            switch (fT)
+            {
+                case 1:  *focus.state = *Co::makeHighPass (sr, fF, q); break;   // Low cut
+                case 2:  *focus.state = *Co::makeLowPass  (sr, fF, q); break;   // High cut
+                case 3:  *focus.state = *Co::makeBandPass (sr, fF, q); break;   // Band
+                default: *focus.state = *Co::makePeakFilter (sr, fF, 0.9f, juce::Decibels::decibelsToGain (fG)); break;
+            }
+            if (fT != focusTypeSet) focus.reset();
+            focusFreqSet = fF; focusGainSet = fG; focusTypeSet = fT;
         }
         focus.process (juce::dsp::ProcessContextReplacing<float> (highBlock));
     }
