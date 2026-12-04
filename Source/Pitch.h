@@ -25,7 +25,12 @@ namespace pitch
         {
             sr = sampleRate; L = lookaheadSamples;
             for (auto& r : ring) r.assign ((size_t) ringSize, 0.0f);
-            maxLen = (int) (0.30 * sr); fadeLen = juce::jmax (1, (int) (0.025 * sr));
+            maxLen = (int) (0.30 * sr); fadeLen = juce::jmax (1, (int) (0.015 * sr));
+            retLen = juce::jmax (1, (int) (0.008 * sr)); slideLen = juce::jmax (1, (int) (0.07 * sr));
+            minSlide = (int) (0.006 * sr); reEst = juce::jmax (1, (int) (0.003 * sr)); steerT = juce::jmax (1.0, 0.006 * sr);
+            fineLag = juce::jmax (2, (int) (0.0025 * sr));
+            maxLag = (int) (0.008 * sr); corrWin = juce::jmax (16, (int) (0.006 * sr));
+            corrCoef = 1.0 - std::exp (-1.0 / (0.010 * sr));
             xfadeLen = juce::jmax (1, (int) (0.010 * sr));
             rampLen = juce::jmax (1, (int) (0.002 * sr));
             gainCoef = (float) (1.0 - std::exp (-1.0 / (0.002 * sr)));
@@ -90,16 +95,73 @@ namespace pitch
                     float st = semis * (glideK > 0.0f ? std::exp (-(float) v.k * glideK) : 1.0f);
                     if (stMod != nullptr) st += stMod[i];
                     st = juce::jlimit (-24.0f, 24.0f, st);
+                    // prima di tornare al suono originale il pitch rientra a 0 (glide di ~8 ms): così la dissolvenza
+                    // unisce due segnali alla stessa nota invece di due note diverse
+                    st *= 1.0f - smooth (juce::jmin (1.0f, v.ret));
                     // all'attacco la velocità di lettura sale in ~2 ms: niente spigolo nella forma d'onda
                     const double target = std::exp2 (st / 12.0f);
-                    const double rate = v.k < rampLen ? 1.0 + (target - 1.0) * smooth ((float) v.k / (float) rampLen) : target;
+                    double rate = v.k < rampLen ? 1.0 + (target - 1.0) * smooth ((float) v.k / (float) rampLen) : target;
+                    if (v.slideK >= 0)
+                    {
+                        // aggancio di fase: la lettura accelera/rallenta di poco (max ~4 semitoni) finché il punch
+                        // non è in fase con l'originale; la fase viene rimisurata ogni 3 ms (il kick scende di pitch)
+                        if (v.slideK > 0 && v.slideK % reEst == 0)
+                            v.slide = v.moved + (double) bestLag (v.rp, o, (double) newest - 3.0, -fineLag, fineLag, 0.0);
+                        const double err = v.slide - v.moved;
+                        rate = 1.0 + juce::jlimit (-0.3, 0.3, err / (double) steerT);
+                        v.moved += v.rs - 1.0;
+                        ++v.slideK;
+                        if (v.df >= 0.0f && ((v.slideK > minSlide && std::abs (err) < 1.0) || v.slideK > slideLen)) v.df = -1.0f / (float) fadeLen;
+                    }
+                    // velocità di lettura senza scatti (filtrata ~2 ms): niente spigoli quando cambia
+                    v.rs += (rate - v.rs) * (double) gainCoef;
+                    rate = v.rs;
+                    {
+                        const float r0 = readAt (0, v.rp), p0 = ring[0][(size_t) (o & ringMask)];
+                        v.cxy += corrCoef * (r0 * p0 - v.cxy); v.cxx += corrCoef * (r0 * r0 - v.cxx); v.cyy += corrCoef * (p0 * p0 - v.cyy);
+                    }
                     v.rp += rate; ++v.k;
                     const double limit = (double) newest - 3.0, oldest = (double) (newest - ringSize + 8);
-                    // pitch in su: la lettura si avvicina all'ingresso; sfuma prima di arrivarci
-                    if (v.df >= 0.0f && rate > 1.0 && (limit - v.rp) / (rate - 1.0) < (double) fadeLen) v.df = -1.0f / (float) fadeLen;
+                    if (v.df >= 0.0f && v.ret <= 0.0f)
+                    {
+                        // quando far partire il rientro: prima che la lettura raggiunga l'ingresso, o a fine durata
+                        bool go = v.k > maxLen - retLen - slideLen / 2;
+                        // (lascia ~8 ms di margine: così l'aggancio di fase può anche spostarsi in avanti)
+                        if (rate > 1.0) go = go || (limit - v.rp) < (rate - 1.0) * (double) retLen * 0.6 + 8.0 + (double) maxLag;
+                        if (go) v.ret = 1.0e-6f;
+                    }
+                    if (v.ret > 0.0f && v.ret < 1.0f) v.ret = juce::jmin (1.0f, v.ret + 1.0f / (float) retLen);
+                    const double rho = v.cxy / std::sqrt (v.cxx * v.cyy + 1.0e-12);
+                    if (v.ret >= 1.0f && v.df >= 0.0f && v.slideK < 0)
+                    {
+                        // stesso pitch ma sfasati: trova di quanto spostare la lettura per essere in fase
+                        v.slide = (double) bestLag (v.rp, o, limit, -maxLag, maxLag, 0.15);
+                        v.slideK = 0; v.moved = 0.0;
+                    }
+                    if (v.df >= 0.0f && v.k > maxLen + retLen + slideLen) v.df = -1.0f / (float) fadeLen;   // sicurezza
+                    v.lastRho = rho;
+                    {
+                        // guadagno che tiene costante la potenza durante la dissolvenza (se i segnali sono sfasati)
+                        double cT = 1.0;
+                        if (v.df < 0.0f && (! voices[0].on || ! voices[1].on))
+                        {
+                            const double g = v.g, target = (1.0 - g) * v.cyy + g * v.cxx;
+                            const double got = g * g * v.cxx + (1.0 - g) * (1.0 - g) * v.cyy + 2.0 * g * (1.0 - g) * v.cxy;
+                            if (target > 1.0e-9 && got > 1.0e-12) cT = juce::jlimit (0.5, 2.0, std::sqrt (target / got));
+                        }
+                        v.cs += (float) (cT - v.cs) * gainCoef;
+                    }
+                    // il punch non deve mai leggere l'attacco del colpo successivo (si sentirebbe un click prima del kick):
+                    // se ci si avvicina, chiude subito
+                    if (nPending > 0)
+                    {
+                        const double nextHit = (double) pending[0];
+                        const bool readsItFirst = (nextHit - v.rp) / juce::jmax (0.1, rate) < (nextHit - (double) o) + 2.0;
+                        if (v.df >= 0.0f && readsItFirst && v.rp + rate * (double) fadeLen * 1.2 > nextHit - 8.0) v.df = -1.0f / (float) fadeLen;
+                        if (v.rp > nextHit - 4.0) v.rp = nextHit - 4.0;
+                    }
                     if (v.rp > limit) v.rp = limit;
                     if (v.rp < oldest) v.rp = oldest;
-                    if (v.df >= 0.0f && v.k > maxLen) v.df = -1.0f / (float) fadeLen;
                     v.f += v.df;
                     if (v.f >= 1.0f) { v.f = 1.0f; if (v.df > 0.0f) v.df = 0.0f; }
                     if (v.f <= 0.0f) v.f = 0.0f;
@@ -135,14 +197,21 @@ namespace pitch
         }
 
     private:
-        struct Voice { bool on = false; float f = 0.0f, df = 0.0f, g = 0.0f; int k = 0; double rp = 0.0; };
+        struct Voice { bool on = false; float f = 0.0f, df = 0.0f, g = 0.0f; int k = 0; double rp = 0.0;
+                       double cxy = 0.0, cxx = 0.0, cyy = 0.0, lastRho = 0.0, slide = 0.0, moved = 0.0, rs = 1.0; float ret = 0.0f, cs = 1.0f; int slideK = -1; };
         static float smooth (float x) noexcept { return x * x * (3.0f - 2.0f * x); }
 
         float voiceSum (size_t ch, float pass) const noexcept
         {
             float acc = 0.0f;
-            for (auto& v : voices) if (v.on) acc += v.g * (readAt (ch, v.rp) - pass);
+            for (auto& v : voices)
+                if (v.on) acc += contrib (v, ch, pass);
             return acc;
+        }
+        float contrib (const Voice& v, size_t ch, float pass) const noexcept
+        {
+            const float r = readAt (ch, v.rp);
+            return v.g * (r - pass) + (v.cs - 1.0f) * (v.g * r + (1.0f - v.g) * pass);
         }
 
         void startVoice (juce::int64 o, int nch, float mix)
@@ -156,7 +225,7 @@ namespace pitch
                 for (int ch = 0; ch < nch; ++ch)
                 {
                     const float pass = ring[(size_t) ch][(size_t) (o & ringMask)];
-                    corr[(size_t) ch] += mix * weak->g * (readAt ((size_t) ch, weak->rp) - pass);
+                    corr[(size_t) ch] += mix * contrib (*weak, (size_t) ch, pass);
                 }
                 weak->on = false; fresh = weak;
             }
@@ -204,6 +273,34 @@ namespace pitch
         };
 
         double sr = 44100.0;
+        int retLen = 350, slideLen = 1500, maxLag = 530, corrWin = 260, minSlide = 260, reEst = 130, fineLag = 110; double steerT = 260.0; double corrCoef = 0.01;
+
+        // spostamento (in campioni) della lettura del punch che lo mette più in fase con il suono originale:
+        // correlazione sugli ultimi ~6 ms, cercando entro ±12 ms; a parità preferisce lo spostamento più piccolo
+        int bestLag (double rp, juce::int64 o, double limit, int loLag, int hiLagWanted, double penalty) const noexcept
+        {
+            const auto base = (juce::int64) std::llround (rp);
+            const int hiLag = (int) juce::jmin ((double) hiLagWanted, limit - (double) base - 1.0);
+            double ep = 0.0;
+            for (int j = -corrWin; j <= 0; ++j) { const float p = ring[0][(size_t) ((o + j) & ringMask)]; ep += (double) p * p; }
+            if (ep < 1.0e-10) return 0;
+            double bestScore = -2.0; int best = 0;
+            for (int lag = loLag; lag <= hiLag; ++lag)
+            {
+                double xy = 0.0, er = 0.0;
+                for (int j = -corrWin; j <= 0; j += 2)
+                {
+                    const float r = ring[0][(size_t) ((base + lag + j) & ringMask)], p = ring[0][(size_t) ((o + j) & ringMask)];
+                    xy += (double) r * p; er += (double) r * r;
+                }
+                const double c = xy / std::sqrt (er * ep * 0.5 + 1.0e-12) - penalty * std::abs ((double) lag) / (double) maxLag;
+                if (c > bestScore) { bestScore = c; best = lag; }
+            }
+            #if FOLD_DEBUG_PITCH
+            fprintf (stderr, "    bestLag: offset %.1f ms, lag %.2f ms, score %.2f\n", (rp - (double) o) / sr * 1000.0, best / sr * 1000.0, bestScore);
+            #endif
+            return best;
+        }
         int L = 0, maxLen = 13230, fadeLen = 1100, xfadeLen = 441, rampLen = 88;
         float corrDecay = 0.99f, gainCoef = 0.01f;
         std::array<Voice, 2> voices {};

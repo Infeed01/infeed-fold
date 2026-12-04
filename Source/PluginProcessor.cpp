@@ -973,8 +973,16 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
 void FoldProcessor::handleAsyncUpdate()
 {
     // debounce: mentre giri Size o cambi tipo non si caricano decine di IR al secondo
-    // (la coda del motore di convoluzione si riempirebbe e potrebbe rompersi)
-    startTimer (250);
+    // (la coda del motore di convoluzione si riempirebbe e potrebbe rompersi).
+    // Il thread audio chiede l'aggiornamento a ogni blocco finché la IR non è caricata: il timer riparte
+    // solo se il valore voluto è cambiato davvero, altrimenti non scatterebbe mai.
+    const int t = irTypeWanted.load(); const float sz = irSizeWanted.load(), ch = irCharWanted.load();
+    if (t != irQueuedType || std::abs (sz - irQueuedSize) > 1.0e-4f || std::abs (ch - irQueuedChar) > 1.0e-4f)
+    {
+        irQueuedType = t; irQueuedSize = sz; irQueuedChar = ch;
+        startTimer (t != irTypeLoaded.load() ? 60 : 250);   // cambio di tipo: subito; Size/Character: dopo una pausa
+    }
+    else if (! isTimerRunning()) startTimer (60);
 }
 
 void FoldProcessor::timerCallback()

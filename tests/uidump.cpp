@@ -3,9 +3,120 @@
 #include <cstdio>
 
 // stampa i messaggi "init" e "tick" dell'interfaccia (per provare la pagina in un browser normale)
+static void setParam (FoldProcessor& p, const char* id, float v) { auto* r = p.apvts.getParameter (id); r->setValueNotifyingHost (r->convertTo0to1 (v)); }
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
+    if (juce::SystemStats::getEnvironmentVariable ("FULL", "").isNotEmpty())
+    {
+        // processore completo: kick realistici (diversi tra loro) a 150 BPM
+        const double sr = 48000; const int B = 256, per = (int) (sr * 0.4), nk = 16, N = per * nk;
+        std::vector<float> kick ((size_t) N);
+        juce::Random rnd (7); double ph = 0;
+        for (int k = 0; k < nk; ++k)
+        {
+            const double f0 = 140 + rnd.nextFloat() * 160, fe = 40 + rnd.nextFloat() * 15, dec = 2 + rnd.nextFloat() * 5, sw = 20 + rnd.nextFloat() * 30;
+            for (int i = 0; i < per; ++i)
+            {
+                const double t = i / sr; ph += 2 * M_PI * (fe + (f0 - fe) * std::exp (-t * sw)) / sr;
+                double v = std::tanh (3 * std::sin (ph)) * std::exp (-t * dec) * 0.7;
+                if (i < (int) (0.004 * sr)) v += 0.4 * (rnd.nextFloat() * 2 - 1) * (1 - i / (0.004 * sr));   // click d'attacco
+                kick[(size_t) (k * per + i)] = (float) v;
+            }
+        }
+        auto render = [&] (std::function<void (FoldProcessor&)> cfg, bool switchAfter, int newType = 0)
+        {
+            FoldProcessor p; cfg (p); p.prepareToPlay (sr, B);
+            if (switchAfter) { setParam (p, "rumbleType", (float) newType); }
+            std::vector<float> o ((size_t) N); juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer mm;
+            for (int warm = 0; warm < 2; ++warm)
+            for (int s = 0; s < N; s += B)
+            {
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < B; ++i) buf.setSample (c, i, kick[(size_t) (s + i)]);
+                p.processBlock (buf, mm);
+                if (warm == 0 && s == B * 8) { if (switchAfter) p.reloadIRForTest(); juce::Thread::sleep (300); }
+                if (warm == 1) for (int i = 0; i < B; ++i) o[(size_t) (s + i)] = buf.getSample (0, i);
+            }
+            return std::make_pair (o, p.getLatencySamples());
+        };
+        // percorso vero dell'host: il tipo cambia mentre suona, la IR si carica dal thread dei messaggi
+        if (juce::SystemStats::getEnvironmentVariable ("LIVE", "").isNotEmpty())
+        {
+            FoldProcessor p; setParam (p, "rumbleOn", 1); setParam (p, "rumbleType", 1); p.prepareToPlay (sr, B);
+            juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer mm; int pos = 0;
+            auto play = [&] (FoldProcessor& pr, int& ps, int blocks, std::vector<float>* rec, bool dispatch)
+            {
+                for (int b = 0; b < blocks; ++b)
+                {
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < B; ++i) buf.setSample (c, i, kick[(size_t) ((ps + i) % N)]);
+                    ps += B; pr.processBlock (buf, mm);
+                    if (rec) for (int i = 0; i < B; ++i) rec->push_back (buf.getSample (0, i));
+                    if (dispatch) juce::MessageManager::getInstance()->runDispatchLoopUntil (2);
+                }
+            };
+            for (int t : { 0, 4, 5, 6, 3, 0 })
+            {
+                setParam (p, "rumbleType", (float) t);
+                play (p, pos, per / B * 3, nullptr, true);            // 3 battute: il tempo di caricare
+                std::vector<float> a, r; const int start = pos;
+                play (p, pos, per / B * 4, &a, true);
+                FoldProcessor q; setParam (q, "rumbleOn", 1); setParam (q, "rumbleType", (float) t); q.prepareToPlay (sr, B); juce::Thread::sleep (300);
+                int pq = start - per * 3; play (q, pq, per / B * 3, nullptr, false); play (q, pq, per / B * 4, &r, false);
+                double ed = 0, er = 0; for (size_t i = 0; i < a.size(); ++i) { ed += (a[i] - r[i]) * (a[i] - r[i]); er += r[i] * r[i]; }
+                fprintf (stderr, "  live switch -> %-9s difference from a fresh instance: %.1f dB\n", rumbleir::typeNames[t], 10 * std::log10 (ed / er + 1e-12));
+            }
+            return 0;
+        }
+        auto rms = [] (const std::vector<float>& a, const std::vector<float>& b) { double e = 0; for (size_t i = 0; i < a.size(); ++i) e += (a[i] - b[i]) * (a[i] - b[i]); return 10 * std::log10 (e / a.size() + 1e-15); };
+        auto off = render ([&] (FoldProcessor& p) { setParam (p, "rumbleOn", 0); }, false).first;
+        if (juce::SystemStats::getEnvironmentVariable ("NORUMBLE", "").isEmpty())
+        for (int sw = 0; sw < 2; ++sw)
+        for (int sat = 0; sat < 2; ++sat)
+        for (int t = 0; t < rumbleir::numTypes; ++t)
+        {
+            auto on = render ([&] (FoldProcessor& p) { setParam (p, "rumbleOn", 1); setParam (p, "rumbleSat", (float) sat); if (! sw) setParam (p, "rumbleType", (float) t); else setParam (p, "rumbleType", 1); }, sw == 1, t).first;
+            fprintf (stderr, "  full %s %s %-10s rumble rms %.1f dB\n", sw ? "switched" : "at-load ", rumbleir::satNames[sat], rumbleir::typeNames[t], rms (on, off));
+        }
+        // click del Re-pitch nel processore completo
+        for (int pos = 0; pos < 2; ++pos)
+        for (float st : { -12.0f, -7.0f, -3.0f, 3.0f, 5.0f, 7.0f, 12.0f })
+        {
+            auto [y, L] = render ([&] (FoldProcessor& p) { setParam (p, "pitchOn", 1); setParam (p, "pitchMode", 0); setParam (p, "pitchPos", (float) pos); setParam (p, "pitchSemi", st); }, false);
+            auto [x, L0] = render ([&] (FoldProcessor& p) { setParam (p, "pitchOn", 1); setParam (p, "pitchMode", 0); setParam (p, "pitchPos", (float) pos); setParam (p, "pitchSemi", 0); }, false);
+            const int W = (int) (0.002 * sr); const size_t nb = x.size() / (size_t) W + 1; std::vector<float> bx (nb, 0.0f);
+            for (size_t i = 2; i < x.size(); ++i) bx[i / (size_t) W] = std::max (bx[i / (size_t) W], std::abs (x[i] - 2 * x[i - 1] + x[i - 2]));
+            const double rate2 = std::max (1.0, std::exp2 (st / 6.0));
+            int clicks = 0; double worst = 0; std::vector<int> at;
+            for (size_t i = 2; i < y.size(); ++i)
+            {
+                const size_t b = i / (size_t) W; float lm = 0;
+                for (size_t q = b > 8 ? b - 8 : 0; q <= std::min (nb - 1, b + 8); ++q) lm = std::max (lm, bx[q]);
+                const double c = std::abs (y[i] - 2 * y[i - 1] + y[i - 2]) / (lm * rate2 + 2e-4);
+                worst = std::max (worst, c);
+                if (c > 3.0 && (at.empty() || (int) i - at.back() > per / 4)) { at.push_back ((int) i); ++clicks; }
+            }
+            // buchi di volume (cancellazione di fase) rispetto al suono senza pitch: RMS su 2 ms
+            int dips = 0; double worstDip = 0;
+            for (int k = 2; k < nk; ++k)
+            {
+                double kd = 0;
+                for (int s0 = k * per; s0 + W < k * per + (int) (0.2 * sr); s0 += W)
+                {
+                    double ey = 0, ex = 0; for (int q = 0; q < W; ++q) { ey += y[(size_t) (s0 + q)] * y[(size_t) (s0 + q)]; ex += x[(size_t) (s0 + q)] * x[(size_t) (s0 + q)]; }
+                    if (ex > 1e-6 * W) kd = std::min (kd, 10 * std::log10 ((ey + 1e-12) / ex));
+                }
+                worstDip = std::min (worstDip, kd); if (kd < -6) ++dips;
+            }
+            fprintf (stderr, "  full re-pitch %s %+3.0f st: worst %.1f, clicks %d, dips<-6dB %d/%d (worst %.1f dB)", pos ? "post" : "pre ", st, worst, clicks, dips, nk - 2, worstDip);
+            for (size_t q = 0; q < std::min<size_t> (at.size(), 6); ++q) fprintf (stderr, " [k%d %.0fms]", at[q] / per, (at[q] % per) * 1000.0 / sr);
+            fprintf (stderr, "\n");
+            juce::File ("/tmp/fp_" + juce::String (pos) + "_" + juce::String ((int) st) + ".raw").replaceWithData (y.data(), y.size() * 4);
+            juce::File ("/tmp/fp_" + juce::String (pos) + "_x.raw").replaceWithData (x.data(), x.size() * 4);
+            if (pos == 0 && st == 5.0f) { juce::File ("/tmp/fp_y.raw").replaceWithData (y.data(), y.size() * 4); juce::File ("/tmp/fp_x.raw").replaceWithData (x.data(), x.size() * 4); }
+        }
+        return 0;
+    }
     if (juce::SystemStats::getEnvironmentVariable ("METAL", "").isNotEmpty())
     {
         // Metal vs Metal Lock su un kick che scende da 180 a 45 Hz: scrive le due uscite per l'analisi
@@ -71,7 +182,7 @@ int main()
                 if (c > r) { r = c; worstAt = (int) (i % (size_t) per); }
             }
             worst = std::max (worst, r);
-            if (variant == 1 && semis == 12.0f && glide == 0.0f)
+            if (variant == 3 && semis == -3.0f && glide == 80.0f)
             {
                 juce::File ("/tmp/ck_x.raw").replaceWithData (x.data(), x.size() * 4);
                 juce::File ("/tmp/ck_y.raw").replaceWithData (y.data() + L, (y.size() - (size_t) L) * 4);

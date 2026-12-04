@@ -163,9 +163,13 @@ private:
     std::vector<float> pulsePhase;
     std::atomic<int> irTypeLoaded { -1 }; std::atomic<float> irSizeLoaded { -1.0f };
     std::atomic<int> irTypeWanted { 0 };  std::atomic<float> irSizeWanted { 0.7f };
+    int irQueuedType = -1; float irQueuedSize = -1.0f, irQueuedChar = -1.0f;   // ultimo valore messo in coda (thread dei messaggi)
     void handleAsyncUpdate() override;   // arriva dal thread audio: fa solo partire l'attesa
     void timerCallback() override;       // dopo una pausa nei controlli carica la IR
     void loadIRNow();
+public:
+    void reloadIRForTest() { loadIRNow(); }
+private:
 
     juce::SmoothedValue<float> sDriveA, sDriveB, sBias, sCharA, sCharB;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sMix, sOut, sSub, sAuto;
