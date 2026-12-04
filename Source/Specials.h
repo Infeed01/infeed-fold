@@ -442,20 +442,27 @@ private:
 namespace reso
 {
     inline const char* const materialNames[] = { "String", "Plate", "Tube", "Bell", "Spring", "Tank" };
-    constexpr int numMaterials = 6, maxModes = 8;
+    constexpr int numMaterials = 6, maxModes = 16;
+    // i corpi metallici suonano 2 ottave sopra l'ottava scelta: il clangore sta sopra il corpo del kick (non coperto)
+    constexpr float metalOctaveUp = 4.0f;
     inline float materialRatio (int m, int k)
     {
         static const float R[numMaterials][maxModes] = {
-            { 1, 2, 3, 4, 5, 6, 7, 8 },                                              // String (non usato: pettine)
-            { 1.0f, 1.53f, 1.87f, 2.33f, 2.73f, 3.15f, 3.60f, 4.13f },               // Plate: lastra
-            { 1.0f, 2.756f, 5.404f, 8.933f, 13.34f, 18.64f, 24.8f, 31.8f },          // Tube: barra/campana tubolare
-            { 0.5f, 1.0f, 1.183f, 1.506f, 2.0f, 2.514f, 2.662f, 3.011f },            // Bell: campana (hum, prime, terza minore...)
-            { 1.0f, 2.24f, 3.72f, 5.44f, 7.40f, 9.60f, 12.04f, 14.72f },             // Spring: molla (dispersiva)
-            { 1.0f, 1.594f, 2.136f, 2.296f, 2.653f, 2.918f, 3.156f, 3.501f } };     // Tank: cisterna (membrana)
+            { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 },                          // String (pettine)
+            // Plate: lastra quadrata, modi (m²+n²)/2
+            { 1.0f, 2.5f, 4.0f, 5.0f, 6.5f, 8.5f, 9.0f, 10.0f, 12.5f, 13.0f, 14.5f, 16.0f, 17.0f, 18.5f, 20.0f, 20.5f },
+            // Tube: barra / campana tubolare (libera-libera)
+            { 1.0f, 2.756f, 5.404f, 8.933f, 13.34f, 18.64f, 24.81f, 31.87f, 39.81f, 48.63f, 58.33f, 68.91f, 80.4f, 92.7f, 105.9f, 120.0f },
+            // Bell: campana (hum, prime, terza minore, quinta, nominale...) + parziali alte stirate
+            { 0.5f, 1.0f, 1.183f, 1.506f, 2.0f, 2.514f, 2.662f, 3.011f, 4.166f, 5.433f, 6.796f, 8.215f, 9.70f, 11.25f, 12.85f, 14.5f },
+            // Spring: molla, parziali sempre più larghe (dispersione)
+            { 1.0f, 2.2f, 3.6f, 5.2f, 7.0f, 9.0f, 11.2f, 13.6f, 16.2f, 19.0f, 22.0f, 25.2f, 28.6f, 32.2f, 36.0f, 40.0f },
+            // Tank: cisterna / membrana circolare (zeri di Bessel) allargata verso l'alto
+            { 1.0f, 1.594f, 2.136f, 2.296f, 2.653f, 2.918f, 3.156f, 3.501f, 3.600f, 3.652f, 4.060f, 4.154f, 4.601f, 4.832f, 4.903f, 5.131f } };
         return R[juce::jlimit (0, numMaterials - 1, m)][juce::jlimit (0, maxModes - 1, k)];
     }
     // guadagno per materiale (misurato: stesso volume della String a parità di Amount)
-    inline float materialGain[numMaterials] = { 1.0f, 0.0237f, 0.0357f, 0.0206f, 0.0348f, 0.0265f };
+    inline float materialGain[numMaterials] = { 1.0f, 0.24f, 0.31f, 0.069f, 0.26f, 0.17f };
 }
 
 class KeyResonator
@@ -472,7 +479,7 @@ public:
     void reset()
     {
         for (auto& ch : lines) for (auto& v : ch) { std::fill (v.buf.begin(), v.buf.end(), 0.0f); v.lp = 0.0f; v.ap = {}; }
-        modal = {}; strikeLp = {}; strikeLp2 = {}; envF = {}; envS = {}; cleanH = {}; duckEnv = selfLow1 = selfLow2 = 0.0f;
+        modal = {}; noiseState = {}; strikeLp = {}; strikeLp2 = {}; envF = {}; envS = {}; cleanH = {}; duckEnv = selfLow1 = selfLow2 = 0.0f;
     }
 
     // note: semitoni MIDI; chord: 0 root, 1 root+5, 2 root+oct, 3 minore, 4 maggiore
@@ -493,7 +500,12 @@ public:
     {
         if (nVoices == 0 || s.amount <= 0.0f) return;
         const int mat = juce::jlimit (0, reso::numMaterials - 1, s.material);
-        if (mat != lastMaterial) { if (lastMaterial >= 0) reset(); lastMaterial = mat; }
+        if (mat != lastMaterial)
+        {
+            // cambio di materiale: si svuotano solo i risonatori (Strike e Clean restano, niente scatti)
+            if (lastMaterial >= 0) { for (auto& chn : lines) for (auto& v : chn) { std::fill (v.buf.begin(), v.buf.end(), 0.0f); v.lp = 0.0f; v.ap = {}; } modal = {}; }
+            lastMaterial = mat;
+        }
         for (int i = 0; i < n; ++i) inSnap[(size_t) i] = ch[0][i];
         for (int c = 0; c < nch && c < 2; ++c)
         {
@@ -537,7 +549,7 @@ public:
         }
     }
 
-    void ensure (int maxBlock) { for (auto& a : acc) a.assign ((size_t) maxBlock, 0.0f); for (auto& e : excite) e.assign ((size_t) maxBlock, 0.0f); inSnap.assign ((size_t) maxBlock, 0.0f); }
+    void ensure (int maxBlock) { for (auto& a : acc) a.assign ((size_t) maxBlock, 0.0f); for (auto& e : excite) e.assign ((size_t) maxBlock, 0.0f); for (auto& e : exciteM) e.assign ((size_t) maxBlock, 0.0f); inSnap.assign ((size_t) maxBlock, 0.0f); }
 
 private:
     float strikeSample (int c, float x, float strike)
@@ -604,37 +616,56 @@ private:
     void processModal (int c, const float* e, int n, const Settings& s, int mat)
     {
         const float gain = s.amount / (float) nVoices * reso::materialGain[mat];
+        // colpo: oltre al segnale, un rumore che segue l'attacco del kick fa suonare sempre tutti i modi
+        // (i modi sono stretti: senza questo suonerebbero solo se il kick ha armoniche proprio su quelle note)
+        auto& st0 = noiseState[(size_t) c];
+        const float aF = 1.0f - std::exp (-1.0f / (0.0005f * (float) sr)), aR = 1.0f - std::exp (-1.0f / (0.03f * (float) sr));
+        auto& ex = exciteM[(size_t) c];
+        for (int i = 0; i < n; ++i)
+        {
+            const float ax = std::abs (e[i]);
+            st0.env += (ax > st0.env ? aF : aR) * (ax - st0.env);
+            st0.slow += 0.0008f * (ax - st0.slow);
+            st0.seed = st0.seed * 1664525u + 1013904223u;
+            const float noise = ((float) (st0.seed >> 8) * (1.0f / 8388608.0f) - 1.0f);
+            const float hit = juce::jmax (0.0f, st0.env - st0.slow);
+            ex[(size_t) i] = e[i] + 1.5f * hit * noise;
+        }
         for (int v = 0; v < nVoices; ++v)
         {
-            // coefficienti (cambiano con Decay/Damp/Inharmonicity: si ricalcolano a ogni blocco, sono pochi)
             float c1[reso::maxModes], c2[reso::maxModes], gi[reso::maxModes];
+            const float base = freqs[(size_t) v] * reso::metalOctaveUp;
             for (int k = 0; k < reso::maxModes; ++k)
             {
                 const float r0 = reso::materialRatio (mat, k);
-                const float ratio = std::pow (r0, 1.0f + 0.4f * s.inharm);          // più Inharmonicity = più stonato
-                const float f = freqs[(size_t) v] * ratio;
-                if (f > 0.45f * (float) sr) { c1[k] = c2[k] = gi[k] = 0.0f; continue; }
-                const float t60 = juce::jmax (0.02f, s.decaySec) * std::pow (ratio, -(0.2f + 2.0f * s.damp));
+                const float ratio = std::pow (r0, 1.0f + 0.25f * s.inharm);          // più Inharmonicity = più stonato
+                const float f = base * ratio;
+                if (f > 0.42f * (float) sr || f > 16000.0f) { c1[k] = c2[k] = gi[k] = 0.0f; continue; }
+                const float t60 = juce::jmax (0.02f, s.decaySec) * std::pow (ratio, -(0.1f + 1.0f * s.damp));
                 const float w = juce::MathConstants<float>::twoPi * f / (float) sr, r = std::exp (-6.91f / (t60 * (float) sr));
                 c1[k] = 2.0f * r * std::cos (w); c2[k] = r * r;
-                gi[k] = std::pow (ratio, -0.5f) * std::sin (w) * std::sqrt (2.0f * (1.0f - r * r));
+                // normalizzato sull'ampiezza del colpo (non sull'energia): il volume non cambia con Decay, come la String
+                gi[k] = std::pow (ratio, -0.25f) * std::sin (w) * 0.02f;
             }
             auto& st = modal[(size_t) c][(size_t) v];
             for (int i = 0; i < n; ++i)
             {
-                float y = 0.0f;
+                double y = 0.0;
                 for (int k = 0; k < reso::maxModes; ++k)
                 {
-                    const float o = c1[k] * st.y1[k] - c2[k] * st.y2[k] + gi[k] * e[i];
+                    const double o = (double) c1[k] * st.y1[k] - (double) c2[k] * st.y2[k] + (double) gi[k] * ex[(size_t) i];
                     st.y2[k] = st.y1[k]; st.y1[k] = o; y += o;
                 }
-                acc[(size_t) c][(size_t) i] += std::tanh (y * gain * 2.0f) * 0.5f;
+                acc[(size_t) c][(size_t) i] += std::tanh ((float) y * gain * 2.0f) * 0.5f;
             }
         }
     }
 
     struct Line { std::vector<float> buf; int w = 0; float lp = 0.0f; std::array<float, nAp> ap {}; };
-    struct Modal { float y1[reso::maxModes] {}, y2[reso::maxModes] {}; };
+    struct Modal { double y1[reso::maxModes] {}, y2[reso::maxModes] {}; };
+    struct Noise { float env = 0.0f, slow = 0.0f; unsigned int seed = 0x2545F491u; };
+    std::array<Noise, 2> noiseState {};
+    std::array<std::vector<float>, 2> exciteM;
     std::array<std::array<Line, maxVoices>, 2> lines;
     std::array<std::array<Modal, maxVoices>, 2> modal {};
     std::array<std::vector<float>, 2> acc, excite;
@@ -648,71 +679,62 @@ private:
 };
 
 // ===================== Imager stereo a 4 bande =====================
-// Lavora sul lato (S = (L-R)/2) diviso in 4 bande con crossover Linkwitz-Riley; il centro (M) passa dallo stesso
-// sfasamento (passa-tutto equivalente) così l'immagine resta allineata. Larghezza per banda 0% (mono) .. 200%.
-// Con tutte le bande al 100% è spento (bit-identico) e accendendolo/spegnendolo si dissolve in 20 ms.
+// Tocca SOLO il lato (S = (L-R)/2): il centro (M, dove stanno kick e sub) non viene mai calcolato né toccato.
+// Si aggiunge una correzione d a sinistra e la si toglie a destra:
+//   d = (w1-1)·S + (w2-w1)·HP(S,f1) + (w3-w2)·HP(S,f2) + (w4-w3)·HP(S,f3)
+// sotto f1 il lato vale w1·S, tra f1 e f2 w2·S, ecc. Tutto al 100% => d = 0 (identico bit per bit);
+// ingresso mono => S = 0 => identico; tutto a 0 => mono esatto.
 class StereoImager
 {
 public:
     void prepare (double sampleRate, int maxBlock)
     {
         sr = sampleRate;
-        juce::dsp::ProcessSpec spec { sr, (juce::uint32) maxBlock, 2 };   // canale 0 = M, 1 = S
-        for (auto* f : { &x1, &x2, &x3, &ap1, &ap3 }) f->prepare (spec);
-        x1.setType (juce::dsp::LinkwitzRileyFilterType::lowpass); x2.setType (juce::dsp::LinkwitzRileyFilterType::lowpass);
-        x3.setType (juce::dsp::LinkwitzRileyFilterType::lowpass);
-        ap1.setType (juce::dsp::LinkwitzRileyFilterType::allpass); ap3.setType (juce::dsp::LinkwitzRileyFilterType::allpass);
-        fade = 0.0f; fadeStep = 1.0f / (float) juce::jmax (1.0, 0.02 * sr);
+        juce::dsp::ProcessSpec spec { sr, (juce::uint32) maxBlock, 1 };
+        for (auto& f : hp) { f.prepare (spec); f.setType (juce::dsp::StateVariableTPTFilterType::highpass); f.setResonance (0.70710678f); }
         for (auto& g : wS) g.reset (sr, 0.03);
+        for (auto& x : xS) x.reset (sr, 0.02);
         reset();
     }
-    void reset() { for (auto* f : { &x1, &x2, &x3, &ap1, &ap3 }) f->reset(); }
+    void reset() { for (auto& f : hp) f.reset(); }
 
     void process (juce::AudioBuffer<float>& buf, const float* widths, const float* xHz, bool allowed)
     {
         if (buf.getNumChannels() < 2) return;
-        bool active = allowed;
-        if (active) { active = false; for (int b = 0; b < 4; ++b) active = active || std::abs (widths[b] - 1.0f) > 0.004f; }
-        if (! active && fade <= 0.0f) { wasIdle = true; return; }
-        if (wasIdle) { reset(); for (int b = 0; b < 4; ++b) wS[(size_t) b].setCurrentAndTargetValue (widths[b]); wasIdle = false; }
-        // crossover in ordine e ben separati
         const float f1 = juce::jlimit (30.0f, 600.0f, xHz[0]);
         const float f2 = juce::jlimit (f1 * 1.5f, 6000.0f, xHz[1]);
         const float f3 = juce::jlimit (f2 * 1.5f, 18000.0f, xHz[2]);
-        x1.setCutoffFrequency (f1); ap1.setCutoffFrequency (f1);
-        x2.setCutoffFrequency (f2);
-        x3.setCutoffFrequency (f3); ap3.setCutoffFrequency (f3);
-        for (int b = 0; b < 4; ++b) wS[(size_t) b].setTargetValue (widths[b]);
+        for (int b = 0; b < 4; ++b) wS[(size_t) b].setTargetValue (allowed ? widths[b] : 1.0f);
+        bool moving = false, unity = true;
+        for (int b = 0; b < 4; ++b) { moving = moving || wS[(size_t) b].isSmoothing(); unity = unity && std::abs (wS[(size_t) b].getCurrentValue() - 1.0f) < 1.0e-6f; }
+        if (unity && ! moving)
+        {
+            // fermo al 100%: niente da fare (i filtri ripartono puliti quando si muove qualcosa: d parte da 0, niente click)
+            if (! idle) { reset(); idle = true; }
+            xS[0].setCurrentAndTargetValue (f1); xS[1].setCurrentAndTargetValue (f2); xS[2].setCurrentAndTargetValue (f3);
+            return;
+        }
+        idle = false;
+        xS[0].setTargetValue (f1); xS[1].setTargetValue (f2); xS[2].setTargetValue (f3);
         auto* L = buf.getWritePointer (0); auto* R = buf.getWritePointer (1);
         for (int i = 0; i < buf.getNumSamples(); ++i)
         {
-            fade = juce::jlimit (0.0f, 1.0f, fade + (active ? fadeStep : -fadeStep));
-            const float in[2] = { 0.5f * (L[i] + R[i]), 0.5f * (L[i] - R[i]) };
-            float bands[2][4];
-            for (int c = 0; c < 2; ++c)
+            if ((i & 15) == 0)
             {
-                float lo, hi, b1, b2, b3, b4;
-                x2.processSample (c, in[c], lo, hi);
-                // ogni ramo passa anche dal passa-tutto dell'altro crossover: la somma delle 4 bande resta piatta
-                lo = ap3.processSample (c, lo);
-                hi = ap1.processSample (c, hi);
-                x1.processSample (c, lo, b1, b2);
-                x3.processSample (c, hi, b3, b4);
-                bands[c][0] = b1; bands[c][1] = b2; bands[c][2] = b3; bands[c][3] = b4;
+                const int step = i == 0 ? 0 : 16;
+                for (int k = 0; k < 3; ++k) hp[(size_t) k].setCutoffFrequency (xS[(size_t) k].skip (step));
             }
-            // centro: ricomposto dalle sue bande (stesso sfasamento del lato)
-            const float m = bands[0][0] + bands[0][1] + bands[0][2] + bands[0][3];
-            float s = 0.0f;
-            for (int b = 0; b < 4; ++b) s += wS[(size_t) b].getNextValue() * bands[1][b];
-            const float pl = m + s, pr = m - s;
-            L[i] = L[i] + fade * (pl - L[i]);
-            R[i] = R[i] + fade * (pr - R[i]);
+            const float sd = 0.5f * (L[i] - R[i]);
+            const float h1 = hp[0].processSample (0, sd), h2 = hp[1].processSample (0, sd), h3 = hp[2].processSample (0, sd);
+            const float w1 = wS[0].getNextValue(), w2 = wS[1].getNextValue(), w3 = wS[2].getNextValue(), w4 = wS[3].getNextValue();
+            const float d = (w1 - 1.0f) * sd + (w2 - w1) * h1 + (w3 - w2) * h2 + (w4 - w3) * h3;
+            L[i] += d; R[i] -= d;
         }
     }
 private:
     double sr = 44100.0;
-    juce::dsp::LinkwitzRileyFilter<float> x1, x2, x3, ap1, ap3;
+    std::array<juce::dsp::StateVariableTPTFilter<float>, 3> hp;
     std::array<juce::SmoothedValue<float>, 4> wS;
-    float fade = 0.0f, fadeStep = 0.001f;
-    bool wasIdle = true;
+    std::array<juce::SmoothedValue<float>, 3> xS;
+    bool idle = true;
 };

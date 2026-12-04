@@ -70,11 +70,52 @@ int main()
                     return e;
                 };
                 const auto ei = sideBands (sL, sR, 0), eo = sideBands (oL, oR, (size_t) p.getLatencySamples());
+                // il centro (mono) deve restare identico all'ingresso
+                double merr = 0; const size_t lat = (size_t) p.getLatencySamples();
+                for (size_t i = (size_t) per; i + lat < oL.size(); ++i) merr = std::max (merr, (double) std::abs (0.5f * (oL[i + lat] + oR[i + lat]) - 0.5f * (sL[i] + sR[i])));
+                fprintf (stderr, "  imager mono part max error %.2e, pre/post %.3f\n", merr, p.phaseIO.load());
                 fprintf (stderr, "  imager widths %3.0f %3.0f %3.0f %3.0f -> side change per band: %+.1f %+.1f %+.1f %+.1f dB | L/R low %.2f all %.2f\n",
                          w[0], w[1], w[2], w[3], 10 * std::log10 (eo[0] / ei[0]), 10 * std::log10 (eo[1] / ei[1]), 10 * std::log10 (eo[2] / ei[2]), 10 * std::log10 (eo[3] / ei[3]),
                          p.phaseLR.load(), p.phaseLRall.load());
             };
             run ({ 100, 100, 100, 100 }); run ({ 100, 100, 100, 101 }); run ({ 0, 100, 100, 100 }); run ({ 0, 50, 150, 200 }); run ({ 0, 0, 0, 0 });
+            return 0;
+        }
+        if (juce::SystemStats::getEnvironmentVariable ("RESOLIVE", "").isNotEmpty())
+        {
+            if (juce::SystemStats::getEnvironmentVariable ("CLEANKICK", "").isNotEmpty())
+            {
+                // kick pulito, sinusoide che scende 160 -> 48 Hz, senza saturazione né click (poche armoniche)
+                double ph2 = 0;
+                for (int k = 0; k < nk; ++k)
+                    for (int i = 0; i < per; ++i)
+                    {
+                        const double t = i / sr; ph2 += 2 * M_PI * (48 + 112 * std::exp (-t * 25)) / sr;
+                        kick[(size_t) (k * per + i)] = (float) (0.9 * std::sin (ph2) * std::exp (-t * 4));
+                    }
+            }
+            // come in Ableton: Resonance accesa con String, poi cambio materiale mentre suona
+            FoldProcessor p; setParam (p, "drive", 12); setParam (p, "sub", 80); setParam (p, "resoOn", 1); setParam (p, "resoAmount", 50);
+            p.prepareToPlay (sr, B); juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer mm; int pos = 0;
+            FoldProcessor q; setParam (q, "drive", 12); setParam (q, "sub", 80); q.prepareToPlay (sr, B);
+            for (int m : { 0, 1, 2, 3, 4, 5, 0 })
+            {
+                setParam (p, "resoMaterial", (float) m);
+                double e = 0, eh = 0; float h1 = 0, h2 = 0;
+                for (int b = 0; b < per / B * 6; ++b)
+                {
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < B; ++i) buf.setSample (c, i, kick[(size_t) ((pos + i) % N)]);
+                    juce::AudioBuffer<float> ref (buf);
+                    p.processBlock (buf, mm); q.processBlock (ref, mm); pos += B;
+                    if (b > per / B * 2) for (int i = 0; i < B; ++i)
+                    {
+                        const float d = buf.getSample (0, i) - ref.getSample (0, i); e += d * d;
+                        // "si sente?": energia sopra ~300 Hz (dove non la copre il corpo del kick)
+                        h1 += 0.04f * (d - h1); h2 += 0.04f * ((d - h1) - h2); const float hpd = (d - h1) - h2; eh += hpd * hpd;
+                    }
+                }
+                fprintf (stderr, "  live reso %-7s contribution %.1f dB above300 %.1f dB\n", reso::materialNames[m], 10 * std::log10 (e / (per * 4) + 1e-15), 10 * std::log10 (eh / (per * 4) + 1e-15));
+            }
             return 0;
         }
         if (juce::SystemStats::getEnvironmentVariable ("RESO", "").isNotEmpty())
@@ -106,17 +147,19 @@ int main()
         }
         if (juce::SystemStats::getEnvironmentVariable ("PHASE", "").isNotEmpty())
         {
-            for (int mode = 0; mode < 3; ++mode)
+            struct Cfg { const char* name; float drive, sub; bool inv; };
+            for (auto cfg : { Cfg { "default", 0, 0, false }, Cfg { "R inverted", 0, 0, true }, Cfg { "sub 70 drive 0", 0, 70, false }, Cfg { "sub 120 drive 0", 0, 120, false },
+                              Cfg { "sub 70 drive 24", 24, 70, false }, Cfg { "sub 120 drive 24", 24, 120, false }, Cfg { "sub 200 drive 24", 24, 200, false }, Cfg { "sub off drive 24", 24, 0, false } })
             {
-                FoldProcessor p; if (mode == 2) { setParam (p, "drive", 24); setParam (p, "sub", 120); }
+                FoldProcessor p; setParam (p, "drive", cfg.drive); setParam (p, "sub", cfg.sub);
                 p.prepareToPlay (sr, B);
                 juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer mm;
                 for (int s0 = 0; s0 < N; s0 += B)
                 {
-                    for (int i = 0; i < B; ++i) { const float v = kick[(size_t) (s0 + i)]; buf.setSample (0, i, v); buf.setSample (1, i, mode == 1 ? -v : v); }
+                    for (int i = 0; i < B; ++i) { const float v = kick[(size_t) (s0 + i)]; buf.setSample (0, i, v); buf.setSample (1, i, cfg.inv ? -v : v); }
                     p.processBlock (buf, mm);
                 }
-                fprintf (stderr, "  phase meters %s: L/R %.2f, pre/post %.2f\n", mode == 0 ? "default      " : mode == 1 ? "R inverted   " : "drive+sub 120", p.phaseLR.load(), p.phaseIO.load());
+                fprintf (stderr, "  phase meters %-18s: L/R %.2f, pre/post %.3f\n", cfg.name, p.phaseLR.load(), p.phaseIO.load());
             }
             return 0;
         }

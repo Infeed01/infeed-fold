@@ -429,8 +429,8 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     }
 
     juce::dsp::ProcessSpec spec { sr, (juce::uint32) maxBlock, nch };
-    lowLP.prepare (spec);  lowLP.setType (juce::dsp::LinkwitzRileyFilterType::lowpass);
-    highHP.prepare (spec); highHP.setType (juce::dsp::LinkwitzRileyFilterType::highpass);
+    for (auto* f : { &subHpDry, &subHpHigh }) { f->prepare (spec); f->setType (juce::dsp::LinkwitzRileyFilterType::highpass); }
+    subPostHp.prepare (spec); subPostHp.setType (juce::dsp::StateVariableTPTFilterType::highpass); subPostHp.setResonance (0.70710678f);
     tone.prepare (spec);   tone.setType (juce::dsp::StateVariableTPTFilterType::lowpass); tone.setResonance (0.6f);
     focus.prepare (spec);  focusFreqSet = -1.0f;
     dryDelay.prepare (spec); lowDelay.prepare (spec);
@@ -747,10 +747,16 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
 
     if (useSub)
     {
-        lowLP.setCutoffFrequency (subF); highHP.setCutoffFrequency (subF);
+        subHpDry.setCutoffFrequency (subF); subHpHigh.setCutoffFrequency (subF);
+        // sub = ingresso pulito meno la sua parte alta (complementare: nessuno sfasamento del low end)
         for (int ch = 0; ch < nch; ++ch) lowBuf.copyFrom (ch, 0, dryBuf, ch, 0, len);
-        lowLP.process (juce::dsp::ProcessContextReplacing<float> (lowBlock));
-        highHP.process (juce::dsp::ProcessContextReplacing<float> (highBlock));
+        subHpDry.process (juce::dsp::ProcessContextReplacing<float> (lowBlock));
+        for (int ch = 0; ch < nch; ++ch)
+        {
+            auto* lo = lowBuf.getWritePointer (ch); const auto* d = dryBuf.getReadPointer (ch);
+            for (int i = 0; i < len; ++i) lo[i] = d[i] - lo[i];
+        }
+        subHpHigh.process (juce::dsp::ProcessContextReplacing<float> (highBlock));
         for (int ch = 0; ch < nch; ++ch)
         {
             dryBuf.copyFrom (ch, 0, lowBuf, ch, 0, len);
@@ -893,6 +899,15 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             rumbleAge[(size_t) i] = ageD;
         }
         ageForRumble = rumbleAge.data();
+    }
+
+    // Sub Keep: sotto la frequenza scelta resta solo il sub pulito. La distorsione crea anche basse (sfasate
+    // rispetto al kick originale): un passa-alto sulla parte distorta le toglie, così il low end resta in fase.
+    if (useSub)
+    {
+        subPostHp.setCutoffFrequency (subF);
+        auto hb = juce::dsp::AudioBlock<float> (highBuf).getSubsetChannelBlock (0, (size_t) nch).getSubBlock (0, (size_t) len);
+        subPostHp.process (juce::dsp::ProcessContextReplacing<float> (hb));
     }
 
     // ---- risonanza in tonalità (sulla parte distorta)
