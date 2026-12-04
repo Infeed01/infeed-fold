@@ -67,6 +67,15 @@ public:
     std::atomic<float> curvePos { -1.0f }, hitFlash { 0.0f }, rumblePeak { 0.0f };
     // curva del Drive sul colpo (dal thread dei messaggi)
     void setCurve (const std::vector<curve::Node>& nodes);
+    // curva disegnata del rumble (modalità Draw): y -1..+1 = volume 0..100%
+    void setRumbleCurve (const std::vector<curve::Node>& nodes);
+    std::vector<curve::Node> getRumbleCurve() const { const juce::ScopedLock sl (curveLock); return rumbleCurveNodes; }
+    static std::vector<curve::Node> defaultRumbleCurve();
+    std::atomic<int> rumbleCurveVersion { 0 };
+    // forme d'onda reali dall'ultimo colpo (per lo schermo del rumble): picco ogni 5 ms
+    static constexpr int envBuckets = 256;
+    std::array<std::atomic<float>, envBuckets> kickEnv {}, rumEnv {};
+    std::atomic<int> envCount { 0 };
     std::vector<curve::Node> getCurve() const { const juce::ScopedLock sl (curveLock); return curveNodes; }
     std::atomic<int> curveVersion { 0 };
     std::atomic<float> envView { 0.0f }, lfoView { 0.0f };
@@ -136,6 +145,13 @@ private:
     std::array<std::array<float, lutSize + 1>, 2> curveLut {};
     std::atomic<int> lutIndex { 0 };
     void rebuildLut();
+    std::vector<curve::Node> rumbleCurveNodes { defaultRumbleCurve() };
+    static constexpr int rcSize = 512;
+    std::array<std::array<float, rcSize + 1>, 2> rcLut {};
+    std::atomic<int> rcIndex { 0 };
+    std::vector<float> drawGain;
+    int envBucketLen = 220, envPos = 0, envIdx = 0; float envK = 0.0f, envR = 0.0f;
+    std::atomic<float> irCharWanted { 0.5f }, irCharLoaded { -1.0f };
     HitDetector hit;
     RumbleEngine rumble;
     KeyResonator reso;

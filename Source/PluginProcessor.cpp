@@ -104,8 +104,24 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "rumblePre", 4 }, "Rumble Pre-delay", NormalisableRange<float> (0.0f, 250.0f, 0.1f), 0.0f,
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumblePulse", 4 }, "Rumble Pulse",
-        StringArray { "Off", "1/8", "1/16", "1/16T", "1/32" }, 2));
+        StringArray { "Off", "1/8", "1/16", "1/16T", "1/32", "1/8T", "1/8D", "1/16D", "1/4" }, 2));
     p.push_back (std::make_unique<F> (ParameterID { "rumbleBounce", 4 }, "Rumble Bounce", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pct));
+    // --- Rumble: carattere del tipo, Duck e Bounce modellabili, curva disegnabile
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleChar", 10 }, "Rumble Character", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pct));
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleDuckAtt", 10 }, "Duck Attack", NormalisableRange<float> (0.0f, 50.0f, 0.1f, 0.5f), 1.0f,
+        A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (v, v < 10.0f ? 1 : 0) + " ms"; })));
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleDuckHold", 10 }, "Duck Hold", NormalisableRange<float> (0.0f, 200.0f, 1.0f, 0.5f), 0.0f,
+        A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleDuckShape", 10 }, "Duck Shape",
+        StringArray { "Linear", "Exp", "Fast", "Slow", "S-curve" }, 1));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleBShape", 10 }, "Bounce Shape",
+        StringArray { "Saw", "Exp", "Square", "Triangle" }, 0));
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleSmooth", 10 }, "Bounce Smooth", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, pct));
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleSwing", 10 }, "Bounce Swing", NormalisableRange<float> (0.0f, 75.0f, 0.1f), 0.0f, pct));
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleBDecay", 10 }, "Bounce Decay", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "rumbleDraw", 10 }, "Rumble Draw", false));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleDrawLen", 10 }, "Rumble Draw Length",
+        StringArray { "1 Beat", "2 Beats", "1 Bar" }, 0));
 
     // --- Risonanza in tonalità
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "resoOn", 3 }, "Reso On", false));
@@ -186,6 +202,22 @@ void FoldProcessor::setCurve (const std::vector<curve::Node>& nodes)
     ++curveVersion;
 }
 
+void FoldProcessor::setRumbleCurve (const std::vector<curve::Node>& nodes)
+{
+    { const juce::ScopedLock sl (curveLock); rumbleCurveNodes = nodes; }
+    const juce::SpinLock::ScopedLockType wl (lutWriteLock);
+    const int next = 1 - rcIndex.load();
+    for (int i = 0; i <= rcSize; ++i) rcLut[(size_t) next][(size_t) i] = 0.5f * (curve::eval (nodes, (float) i / (float) rcSize) + 1.0f);
+    rcIndex.store (next);
+    ++rumbleCurveVersion;
+}
+
+std::vector<curve::Node> FoldProcessor::defaultRumbleCurve()
+{
+    // forma di partenza: giù sul colpo, risale, con due piccoli rimbalzi
+    return { { 0.0f, -1.0f, 0.0f }, { 0.04f, -1.0f, -0.5f }, { 0.45f, 0.9f, 0.0f }, { 0.5f, 0.2f, -0.4f }, { 0.75f, 0.9f, 0.0f }, { 1.0f, 1.0f, 0.0f } };
+}
+
 // ---------- preset ----------
 const std::vector<Preset>& FoldProcessor::presets()
 {
@@ -251,6 +283,7 @@ void FoldProcessor::setCurrentProgram (int index)
     for (auto& [id, v] : presets()[(size_t) index].values)
         if (auto* r = apvts.getParameter (id)) r->setValueNotifyingHost (r->convertTo0to1 (v));
     setCurve (curve::shape (presets()[(size_t) index].curveShape));
+    setRumbleCurve (defaultRumbleCurve());
 }
 
 juce::File FoldProcessor::userPresetDir()
@@ -306,6 +339,7 @@ juce::ValueTree FoldProcessor::stateForPreset()
 {
     auto state = apvts.copyState();
     state.setProperty ("curve", curve::toString (getCurve()), nullptr);
+    state.setProperty ("rumbleCurve", curve::toString (getRumbleCurve()), nullptr);
     { const juce::ScopedLock sl (irLock); state.setProperty ("irPath", irPath, nullptr); }
     return state;
 }
@@ -324,6 +358,7 @@ void FoldProcessor::applyPresetState (const juce::ValueTree& vt, bool keepIr)
             r->setValueNotifyingHost (r->convertTo0to1 (v));
         }
     setCurve (curve::fromString (vt.getProperty ("curve", curve::toString (curve::flat())).toString()));
+    setRumbleCurve (curve::fromString (vt.getProperty ("rumbleCurve", curve::toString (defaultRumbleCurve())).toString()));
     if (! keepIr)
     {
         const juce::File f (vt.getProperty ("irPath", "").toString());
@@ -366,6 +401,7 @@ FoldProcessor::FoldProcessor()
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
     rebuildLut(); rebuildLut();
+    setRumbleCurve (defaultRumbleCurve()); setRumbleCurve (defaultRumbleCurve());
     rescanUserPresets();
 }
 
@@ -401,6 +437,8 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     preGain.assign ((size_t) maxBlock, 1.0f); driveMod.assign ((size_t) maxBlock, 1.0f);
     corrLp = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 150.0 / sr));
     corrAv = (float) (1.0 / (0.3 * sr)); corrA = corrB = corrAB = corrAA = corrBB = 0.0f;
+    drawGain.assign ((size_t) maxBlock, 1.0f);
+    envBucketLen = juce::jmax (1, (int) (0.005 * sr)); envPos = envIdx = 0; envK = envR = 0.0f;
     rumbleIn.assign ((size_t) maxBlock, 0.0f); rumbleOut.assign ((size_t) maxBlock, 0.0f); hitAge.assign ((size_t) maxBlock, 1 << 30);
     hit.prepare (sr); rumble.prepare (sr, maxBlock);
     pitchLookahead = juce::roundToInt (0.03 * sr);
@@ -429,7 +467,7 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         eIn = eOut = 0.0f;
     }
     irTypeLoaded = -1; irSizeLoaded = -1.0f;
-    irTypeWanted = (int) param ("rumbleType"); irSizeWanted = param ("rumbleSize");
+    irTypeWanted = (int) param ("rumbleType"); irSizeWanted = param ("rumbleSize"); irCharWanted = param ("rumbleChar") * 0.01f; irCharLoaded = -1.0f;
     loadIRNow(); reso.prepare (sr); reso.ensure (maxBlock);
     resoKeySet = resoOctSet = resoChordSet = -1;
 
@@ -858,13 +896,16 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         }
         static const float beats[] = { 0.25f, 0.5f, 1.0f, 2.0f };
         const int type = (int) param ("rumbleType"); const float size = param ("rumbleSize");
-        irTypeWanted = type; irSizeWanted = size;
-        if (type != 0 && (type != irTypeLoaded.load() || (type != rumbleir::userType && std::abs (size - irSizeLoaded.load()) > 0.02f)))
+        const float rch = param ("rumbleChar") * 0.01f;
+        irTypeWanted = type; irSizeWanted = size; irCharWanted = rch;
+        if (type != 0 && (type != irTypeLoaded.load() || (type != rumbleir::userType && (std::abs (size - irSizeLoaded.load()) > 0.02f
+                                                                                         || std::abs (rch - irCharLoaded.load()) > 0.02f))))
             triggerAsyncUpdate();
 
         // fase del palleggio: dal transport di Ableton se suona, altrimenti dall'ultimo colpo
-        static const double pulseBeats[] = { 0.0, 0.5, 0.25, 1.0 / 6.0, 0.125 };
-        const int pIdx = juce::jlimit (0, 4, (int) param ("rumblePulse"));
+        static const double pulseBeats[] = { 0.0, 0.5, 0.25, 1.0 / 6.0, 0.125, 1.0 / 3.0, 0.75, 0.375, 1.0 };
+        const int pIdx = juce::jlimit (0, 8, (int) param ("rumblePulse"));
+        const double swing = param ("rumbleSwing") * 0.01 * 0.5;   // 75% = il secondo impulso arriva a 3/8 del passo dopo
         const float* phasePtr = nullptr;
         if (pIdx > 0)
         {
@@ -872,20 +913,44 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             for (int i = 0; i < len; ++i)
             {
                 const double beats = hostPlaying ? blockPpq + (double) i / sr * bps : (double) ageForRumble[i] / sr * bps;
-                double ph = std::fmod (beats / per, 1.0); if (ph < 0) ph += 1.0;
-                pulsePhase[(size_t) i] = (float) ph;
+                // swing: gli impulsi a coppie, il secondo spostato in avanti
+                double v = std::fmod (beats / per, 2.0); if (v < 0) v += 2.0;
+                double ph;
+                if (v < 1.0) ph = v;
+                else if (v < 1.0 + swing) ph = 1.0;        // il primo impulso si allunga fino al secondo
+                else ph = (v - 1.0 - swing) / (1.0 - swing);
+                pulsePhase[(size_t) i] = (float) juce::jlimit (0.0, 1.0, ph);
             }
             phasePtr = pulsePhase.data();
         }
         RumbleEngine::Settings rs { type, size, param ("rumblePre"), param ("rumbleDrive"), param ("rumbleTone"), param ("rumbleDuck") * 0.01f,
                                     beats[juce::jlimit (0, 3, (int) param ("rumbleSync"))] * 60.0f / (float) hostBpm,
                                     juce::Decibels::decibelsToGain (param ("rumbleLevel")), param ("rumbleBounce") * 0.01f, phasePtr };
+        rs.duckAttS = param ("rumbleDuckAtt") * 0.001f; rs.duckHoldS = param ("rumbleDuckHold") * 0.001f;
+        rs.duckShape = (int) param ("rumbleDuckShape"); rs.bounceShape = (int) param ("rumbleBShape");
+        rs.smooth = 0.3f * std::pow (0.01f, param ("rumbleSmooth") * 0.01f);
+        rs.bounceDecay = param ("rumbleBDecay") * 0.01f; rs.beatS = (float) (60.0 / hostBpm);
+        if (param ("rumbleDraw") > 0.5f)
+        {
+            // modalità Draw: il volume del rumble segue la curva disegnata, dal colpo in poi
+            static const double lenBeats[] = { 1.0, 2.0, 4.0 };
+            const double lenS = lenBeats[juce::jlimit (0, 2, (int) param ("rumbleDrawLen"))] * 60.0 / hostBpm;
+            const auto& L = rcLut[(size_t) rcIndex.load()];
+            for (int i = 0; i < len; ++i)
+            {
+                const float x = (float) juce::jmin (1.0, (double) ageForRumble[i] / sr / lenS);
+                const float fi = x * (float) rcSize; const int i0 = juce::jmin (rcSize - 1, (int) fi);
+                drawGain[(size_t) i] = L[(size_t) i0] + (L[(size_t) i0 + 1] - L[(size_t) i0]) * (fi - (float) i0);
+            }
+            rs.drawGain = drawGain.data();
+        }
         rumble.process (rumbleIn.data(), rumbleOut.data(), ageForRumble, len, rs);
         float rp = 0.0f; for (int i = 0; i < len; ++i) rp = juce::jmax (rp, std::abs (rumbleOut[(size_t) i]));
         rumblePeak.store (juce::jmax (rp, rumblePeak.load() * 0.9f));
     }
 
     const float rumbleSign = param ("rumbleInv") > 0.5f ? -1.0f : 1.0f;
+    const bool trackEnv = rumbleOn;
     // ---- somma, mix, uscita, bypass
     for (int i = 0; i < len; ++i)
     {
@@ -917,6 +982,22 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             if (clipMode == 1) y = std::tanh (y);
             else if (clipMode == 2) y = juce::jlimit (-1.0f, 1.0f, y);
             buffer.setSample (ch, start + i, y + (raw - y) * bp);
+            if (ch == 0 && trackEnv)
+            {
+                const float r = rumbleOut[(size_t) i] * rumbleSign * outG;
+                envK = juce::jmax (envK, std::abs (y - r));   // kick (senza rumble)
+                envR = juce::jmax (envR, std::abs (r));
+            }
+        }
+        if (trackEnv)
+        {
+            // un nuovo colpo (nella stessa linea temporale del rumble) riparte da sinistra
+            if (ageForRumble[i] == 0) { envIdx = 0; envPos = 0; envK = envR = 0.0f; envCount.store (0); }
+            if (++envPos >= envBucketLen && envIdx < envBuckets)
+            {
+                kickEnv[(size_t) envIdx].store (envK); rumEnv[(size_t) envIdx].store (envR);
+                envCount.store (++envIdx); envPos = 0; envK = envR = 0.0f;
+            }
         }
     }
     if (rumbleOn && corrBB > 1.0e-9f && corrAA > 1.0e-9f)
@@ -939,17 +1020,17 @@ void FoldProcessor::timerCallback()
 
 void FoldProcessor::loadIRNow()
 {
-    const int type = irTypeWanted.load(); const float size = irSizeWanted.load();
+    const int type = irTypeWanted.load(); const float size = irSizeWanted.load(), chr = irCharWanted.load();
     if (type == 0) return;
     if (type == rumbleir::userType)
     {
         juce::String path; { const juce::ScopedLock sl (irLock); path = irPath; }
         juce::File f (path);
         if (path.isNotEmpty() && f.existsAsFile()) rumble.loadFile (f);
-        else rumble.loadGenerated (2, size);   // nessuna IR scelta: Warehouse
+        else rumble.loadGenerated (2, size, chr);   // nessuna IR scelta: Warehouse
     }
-    else rumble.loadGenerated (type, size);
-    irTypeLoaded = type; irSizeLoaded = size;
+    else rumble.loadGenerated (type, size, chr);
+    irTypeLoaded = type; irSizeLoaded = size; irCharLoaded = chr;
 }
 
 void FoldProcessor::loadUserIR (const juce::File& f)
@@ -967,6 +1048,7 @@ void FoldProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("program", currentProgram, nullptr);
     state.setProperty ("uiPage", uiPage.load(), nullptr);
     state.setProperty ("curve", curve::toString (getCurve()), nullptr);
+    state.setProperty ("rumbleCurve", curve::toString (getRumbleCurve()), nullptr);
     { const juce::ScopedLock sl (irLock); state.setProperty ("irPath", irPath, nullptr); }
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
@@ -978,10 +1060,11 @@ void FoldProcessor::setStateInformation (const void* data, int sizeInBytes)
         {
             auto vt = juce::ValueTree::fromXml (*xml);
             currentProgram = juce::jlimit (0, juce::jmax (0, getNumPrograms() - 1), (int) vt.getProperty ("program", 0));
-            uiPage = juce::jlimit (0, 3, (int) vt.getProperty ("uiPage", 0));
+            uiPage = juce::jlimit (0, 4, (int) vt.getProperty ("uiPage", 0));
             apvts.replaceState (vt);
             { const juce::ScopedLock sl (irLock); irPath = vt.getProperty ("irPath", "").toString(); }
             setCurve (curve::fromString (vt.getProperty ("curve", curve::toString (curve::flat())).toString()));
+            setRumbleCurve (curve::fromString (vt.getProperty ("rumbleCurve", curve::toString (defaultRumbleCurve())).toString()));
             irTypeLoaded = -1; triggerAsyncUpdate();
         }
 }

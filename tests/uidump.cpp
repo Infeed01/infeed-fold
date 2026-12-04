@@ -51,6 +51,37 @@ int main()
         for (size_t i = (size_t) L + 2000; i < out.size(); ++i) maxd = std::max (maxd, (double) std::abs (out[i] - in[i - (size_t) L]));
         fprintf (stderr, "  default: latency %d, max difference %.9f\n", L, maxd);
     }
+    rumbleir::generatedMakeup = (float) juce::SystemStats::getEnvironmentVariable ("RT_MK", "0.003").getDoubleValue();
+    // livello del rumble per tipo (motore da solo): kick a 150 BPM, 8 colpi
+    {
+        for (int type = 0; type < rumbleir::numTypesAll; ++type)
+        {
+            if (type == rumbleir::userType) continue;
+            RumbleEngine re; re.prepare (sr, B);
+            if (type != 0) re.loadGenerated (type, 0.7f, 0.5f);
+            std::vector<float> in ((size_t) B), out ((size_t) B); std::vector<int> age ((size_t) B);
+            // lascia caricare la IR (avviene in background)
+            for (int k = 0; k < 60; ++k) { std::fill (in.begin(), in.end(), 0.0f); RumbleEngine::Settings st {}; st.type = type; st.size = .7f; st.tone = 260; st.level = 1; st.duckSeconds = .4f;
+                st.duckAttS = .001f; st.smooth = .08f; re.process (in.data(), out.data(), age.data(), B, st); juce::Thread::sleep (10); }
+            double e = 0; double ph5 = 0; const int per = (int) (sr * 0.4); long n = 0; std::vector<float> dumpv;
+            for (int s = 0; s < per * 8; s += B)
+            {
+                for (int i = 0; i < B; ++i, ++n)
+                {
+                    const int kk = (int) (n % per); const double t = kk / sr; if (kk == 0) ph5 = 0;
+                    ph5 += 2 * M_PI * (45 + 150 * std::exp (-t * 30)) / sr;
+                    in[(size_t) i] = (float) (0.9 * std::sin (ph5) * std::exp (-t * 3.0)); age[(size_t) i] = kk;
+                }
+                RumbleEngine::Settings st {}; st.type = type; st.size = .7f; st.preMs = 0; st.driveDb = (float) juce::SystemStats::getEnvironmentVariable ("RT_DRIVE", "12").getDoubleValue(); st.tone = 260; st.duckDepth = 0; st.duckSeconds = .4f;
+                st.level = 1; st.bounce = 0; st.pulsePhase = nullptr; st.duckAttS = .001f; st.smooth = .08f;
+                re.process (in.data(), out.data(), age.data(), B, st);
+                if (s > per * 2) for (float v : out) e += v * v;
+                if (s >= per * 6 && s < per * 7) dumpv.insert (dumpv.end(), out.begin(), out.end());
+            }
+            juce::File ("/tmp/rt_" + juce::String (type) + ".raw").replaceWithData (dumpv.data(), dumpv.size() * sizeof (float));
+            fprintf (stderr, "  rumble type %2d %-14s rms %.1f dB\n", type, rumbleir::typeNames[type], 10 * std::log10 (e / (per * 6) + 1e-12));
+        }
+    }
     // plugin appena inserito (e Init da un altro preset): l'uscita deve essere identica all'ingresso ritardato
     for (int scenario = 0; scenario < 2; ++scenario)
     {

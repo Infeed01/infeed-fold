@@ -132,7 +132,7 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
   <div id="artpanel"><div class="frame"><canvas id="artpc" width="440" height="1048"></canvas></div><div class="lab" id="artlab">ART 01 · DISTORTION</div></div>
   <div class="top" id="top">
     <div class="title">FORGE <b>KICK</b></div><div class="ver" id="ver">v3.4</div>
-    <div class="tabs"><div class="tab on">Distortion</div><div class="tab">Rumble Generator</div><div class="tab">Curve</div><div class="tab">Modulation</div></div>
+    <div class="tabs"><div class="tab on">Distortion</div><div class="tab">Rumble Generator</div><div class="tab">Resonance</div><div class="tab">Curve</div><div class="tab">Modulation</div></div>
     <div class="grow"></div>
     <div id="perf" title="Test only: plugin audio load and graphics time per frame"></div>
     <div class="lcd" id="presetLcd"><button id="pPrev" aria-label="Previous preset">◀</button><span id="pName">INIT</span><button id="pNext" aria-label="Next preset">▶</button><button class="pbtn" id="pSave" title="Save current settings as your preset">SAVE</button><button class="pbtn" id="pDel" title="Delete this preset of yours">DEL</button></div>
@@ -195,7 +195,8 @@ function chain(x){const g=Math.pow(10,V("drive")/20),gB=Math.pow(10,V("driveB")/
 // ================= helper grafici =================
 const LABEL={drive:"Drive",charA:"Character",bias:"Bias",driveB:"Drive",charB:"Character",transient:"Transient",tail:"Tail drive",focusFreq:"Focus",
  focusGain:"Focus dB",gate:"Gate",pitchSemi:"Pitch",pitchGlide:"Glide",pitchMix:"Mix",sub:"Sub keep",subGain:"Sub level",highGain:"High level",tone:"Tone",mix:"Mix",out:"Output",
- rumbleLevel:"Level",rumbleSize:"Size",rumblePre:"Pre-delay",rumbleDrive:"Drive",rumbleTone:"Tone",rumbleDuck:"Duck",rumbleBounce:"Bounce",
+ rumbleLevel:"Level",rumbleSize:"Size",rumblePre:"Pre-delay",rumbleDrive:"Drive",rumbleTone:"Tone",rumbleDuck:"Depth",rumbleBounce:"Amount",
+ rumbleChar:"Character",rumbleDuckAtt:"Attack",rumbleDuckHold:"Hold",rumbleSmooth:"Smooth",rumbleSwing:"Swing",rumbleBDecay:"Decay",
  resoAmount:"Amount",resoDecay:"Decay",resoDamp:"Damp",curveDepth:"Depth",curveLen:"Length",envAtt:"Attack",envHold:"Hold",envDec:"Decay",envSus:"Sustain",
  envDepth:"Depth",lfoRate:"Rate",lfoPhase:"Phase",lfoDepth:"Depth"};
 const BI=new Set(["bias","transient","tail","focusGain","out","curveDepth","envDepth","lfoDepth","pitchSemi"]);
@@ -264,7 +265,7 @@ function addSwitch(parent,x,y,id,label){const d=document.createElement("div");d.
 
 // ================= costruzione dell'interfaccia (dopo "init") =================
 let PRESETS=[],NFACT=0,program=0,irName="",cNodes=[{x:0,y:0,t:0},{x:1,y:0,t:0}],lastLocalCurve=0;
-let rumbleScr,keysScr,curveScr,envScr,lfoScr,irBtn,DESTS=[];
+let rumbleScr,keysScr,curveScr,envScr,lfoScr,irBtn,DESTS=[],rcEd=null,rcNodes=null,EK=[],ER=[];
 const UI={cSnap:true,cPencil:false,cGrid:1,shape:0};
 const NOTES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"],CIV=[[0],[0,7],[0,12],[0,3,7],[0,4,7]];
 const SHAPES=["FLAT","RISE (DIRTY TAIL)","FALL (DIRTY HIT)","BODY","PUNCH + TAIL","BOUNCE","STEPS","FINAL BLAST"];
@@ -272,10 +273,11 @@ function build(d){
  for(const p of d.params)PR[p.id]=p;
  setPresets(d.presets,d.nFactory,d.banks,d.bankList);program=d.program;irName=d.ir||"";
  if(d.curve)cNodes=d.curve.map(a=>({x:a[0],y:a[1],t:a[2]}));
+ if(d.rcurve)rcNodes=d.rcurve.map(a=>({x:a[0],y:a[1],t:a[2]}));
  if(d.version)document.getElementById("ver").textContent="v"+d.version;
  DESTS=CH("curveDest");
  const plates=document.getElementById("plates");
- for(let i=0;i<4;i++){const e=document.createElement("div");e.className="page"+(i?"":" on");plates.appendChild(e);pages.push(e)}
+ for(let i=0;i<5;i++){const e=document.createElement("div");e.className="page"+(i?"":" on");plates.appendChild(e);pages.push(e)}
  // --- helper di impaginazione: knob distribuiti in modo uniforme, comandi allineati
  const kRow=(pl,ids,y,x0,x1)=>ids.forEach((id,i)=>knob(pl,id,Math.round(x0+(x1-x0)*(i+.5)/ids.length-48),y));
  const bar=(pl,pos)=>{const d=document.createElement("div");Object.assign(d.style,{position:"absolute",display:"flex",gap:"14px",alignItems:"center"},pos);pl.appendChild(d);return d};
@@ -303,19 +305,49 @@ function build(d){
   inBar(lcdSel(br,0,0,110,"clipMode","",["CLIP OFF","SOFT CLIP","HARD CLIP"])).title="Output clipper";
   pill(br,"subMono","Sub mono")}
  // --- RUMBLE GENERATOR
- const RU=plate(336,86,866,318,"Rumble engine",1),RE=plate(336,416,866,242,"Key resonance",1);
- {const br=bar(RU,RBL);br.style.gap="12px";
+ const RU=plate(336,86,866,300,"Rumble engine",1),DB=plate(336,398,866,260,"Duck & bounce",1);
+ {const br=bar(RU,RBL);
   inBar(lcdSel(br,0,0,140,"rumbleType","Reverb type"));
-  irBtn=mbtn(br,0,0,irName||"Load IR...",()=>send({t:"loadIR"}));inBar(irBtn);irBtn.title="Load your own impulse response (WAV/AIFF)";irBtn.style.maxWidth="110px";
-  inBar(lcdSel(br,0,0,70,"rumbleSync","Duck"));inBar(lcdSel(br,0,0,70,"rumblePulse","Pulse"));
+  irBtn=mbtn(br,0,0,irName||"Load IR...",()=>send({t:"loadIR"}));inBar(irBtn);irBtn.title="Load your own impulse response (WAV/AIFF)";irBtn.style.maxWidth="120px";
   pill(br,"rumbleInv","Invert").title="Invert the rumble polarity (use it when the phase meter is red)";pill(br,"rumbleOn","On")}
- kRow(RU,["rumbleLevel","rumbleSize","rumblePre","rumbleDrive","rumbleTone","rumbleDuck","rumbleBounce"],72,0,866);
- rumbleScr=screen(RU,20,206,826,96);
+ kRow(RU,["rumbleLevel","rumbleSize","rumbleChar","rumblePre","rumbleDrive","rumbleTone"],60,0,866);
+ rumbleScr=screen(RU,20,186,826,100);
+ // Duck & Bounce: due gruppi di comandi, oppure la curva disegnata (Draw)
+ const dbKnobs=document.createElement("div");dbKnobs.style.cssText="position:absolute;inset:0;pointer-events:none";DB.appendChild(dbKnobs);
+ const dbDraw=document.createElement("div");dbDraw.style.cssText="position:absolute;inset:0;pointer-events:none;display:none";DB.appendChild(dbDraw);
+ for(const el of [dbKnobs,dbDraw])el.style.pointerEvents="none";
+ const grp=(x,w,title)=>{const g=document.createElement("div");g.style.cssText=`position:absolute;left:${x}px;top:0;width:${w}px;height:100%;pointer-events:auto`;
+  g.innerHTML=`<div class="lcdl" style="left:0;right:0;top:46px;text-align:center;font-size:12px;color:#cfc6b4">${title}</div>`;dbKnobs.appendChild(g);return g};
+ const gD=grp(0,433,"— DUCK —"),gB=grp(433,433,"— BOUNCE —");
+ {const sep=document.createElement("div");sep.style.cssText="position:absolute;left:433px;top:48px;bottom:18px;width:1px;background:#0c0c0d;box-shadow:1px 0 0 #34373c";dbKnobs.appendChild(sep)}
+ {const br=bar(gD,{left:"0",right:"0",top:"84px",justifyContent:"center"});inBar(lcdSel(br,0,0,60,"rumbleSync","Release"));inBar(lcdSel(br,0,0,80,"rumbleDuckShape","Shape"))}
+ kRow(gD,["rumbleDuck","rumbleDuckAtt","rumbleDuckHold"],124,0,433);
+ {const br=bar(gB,{left:"0",right:"0",top:"84px",justifyContent:"center"});inBar(lcdSel(br,0,0,60,"rumblePulse","Pulse"));inBar(lcdSel(br,0,0,90,"rumbleBShape","Shape"))}
+ kRow(gB,["rumbleBounce","rumbleSmooth","rumbleSwing","rumbleBDecay"],124,0,433);
+ // barra in alto: in modalità Draw mostra anche forme, lunghezza e griglia
+ const RSH=["DUCK","DUCK + BOUNCE","PUMP 1/8","STUTTER 1/16","GATE","SWELL"];
+ {const br=bar(DB,RB);
+  const drawTools=document.createElement("div");drawTools.style.cssText="display:none;gap:12px;align-items:center";br.appendChild(drawTools);
+  {const d2=document.createElement("div");d2.className="sel";d2.innerHTML=`<div class="lcd" style="min-width:130px"><button aria-label="Previous">◀</button><span>${RSH[0]}</span><button aria-label="Next">▶</button></div>`;drawTools.appendChild(inBar(d2));
+   const sp=d2.querySelector("span"),[pv,nx]=d2.querySelectorAll("button");let k=0;
+   const go=dk=>{k=(k+dk+RSH.length)%RSH.length;sp.textContent=RSH[k];rcEd.set(rShape(k));rcEd.changed(true)};pv.onclick=()=>go(-1);nx.onclick=()=>go(1);d2.title="Starting shapes"}
+  inBar(lcdSel(drawTools,0,0,64,"rumbleDrawLen","",["1 BEAT","2 BEATS","1 BAR"])).title="Length of the drawn curve, starting from each kick";
+  {const d2=document.createElement("div");d2.className="sel";d2.innerHTML=`<div class="lcd" style="min-width:56px"><button aria-label="Previous">◀</button><span>GRID 8</span><button aria-label="Next">▶</button></div>`;drawTools.appendChild(inBar(d2));
+   const sp=d2.querySelector("span"),[pv,nx]=d2.querySelectorAll("button");const L=[4,8,16,32];let gi=1;
+   const go=dk=>{gi=(gi+dk+4)%4;rcEd.grid=L[gi];sp.textContent="GRID "+L[gi]};pv.onclick=()=>go(-1);nx.onclick=()=>go(1)}
+  const dp=pill(br,"rumbleDraw","Draw");dp.title="Draw the rumble volume by hand (replaces Duck & Bounce)";
+  const upd=()=>{const on=ON("rumbleDraw");dbKnobs.style.display=on?"none":"";dbDraw.style.display=on?"":"none";drawTools.style.display=on?"flex":"none"};
+  ups.push(ch=>{if(ch==="rumbleDraw"||ch==="*")upd()});setTimeout(upd,0)}
+ const rcCanvas=screen(dbDraw,20,52,826,190);rcCanvas.style.pointerEvents="auto";
+ rcEd=new CurveEd(rcCanvas,{nodes:rcNodes,send:n=>send({t:"rcurve",nodes:n}),val:y=>Math.round((y+1)*50)+" %",
+  time:x=>{const L=[1,2,4][IX("rumbleDrawLen")];return (x*L).toFixed(2)+" beat"},xDiv:()=>[1,2,4][IX("rumbleDrawLen")]*4});
+ // --- RESONANCE (pagina propria)
+ const RE=plate(336,86,866,572,"Key resonance",2);
  {const br=bar(RE,RBL);inBar(lcdSel(br,0,0,40,"resoKey","Key"));inBar(lcdSel(br,0,0,40,"resoOct","Octave"));inBar(lcdSel(br,0,0,130,"resoChord","Chord"));pill(br,"resoOn","On")}
- kRow(RE,["resoAmount","resoDecay","resoDamp"],80,0,390);
- keysScr=screen(RE,390,80,456,140);
+ kRow(RE,["resoAmount","resoDecay","resoDamp"],70,866/2-200,866/2+200);
+ keysScr=screen(RE,20,216,826,336);
  // --- CURVE
- const CV=plate(336,86,866,572,"Drive on hit",2);
+ const CV=plate(336,86,866,572,"Drive on hit",3);
  {const br=bar(CV,RBL);inBar(lcdSel(br,0,0,130,"curveDest","Target"));inBar(lcdSel(br,0,0,90,"curveSync","Length"));pill(br,"curveOn","On")}
  const row2=bar(CV,{left:"26px",top:"78px"});
  {const d2=document.createElement("div");d2.className="sel";
@@ -336,7 +368,7 @@ function build(d){
  curveScr=screen(CV,26,128,706,424);setupCurveEditor();
  {const cx=Math.round((732+866)/2-48);knob(CV,"curveDepth",cx,128+106-62);knob(CV,"curveLen",cx,128+318-62)}
  // --- MODULATION (i due pannelli hanno la stessa struttura)
- const EN=plate(336,86,428,572,"Envelope",3),LF=plate(774,86,428,572,"LFO",3);
+ const EN=plate(336,86,428,572,"Envelope",4),LF=plate(774,86,428,572,"LFO",4);
  for(const [pl,on,dest] of [[EN,"envOn","envDest"],[LF,"lfoOn","lfoDest"]]){const br=bar(pl,RBL);inBar(lcdSel(br,0,0,110,dest,"Target"));pill(br,on,"On")}
  envScr=screen(EN,22,84,384,190);lfoScr=screen(LF,22,84,384,190);
  kRow(EN,["envAtt","envHold","envDec"],300,0,428);kRow(EN,["envSus","envDepth"],436,428/6,428*5/6);
@@ -372,7 +404,7 @@ function build(d){
  // --- tab
  const showPage=(i,tell)=>{curPage=i;document.querySelectorAll(".tab").forEach((x,j)=>x.classList.toggle("on",j===i));pages.forEach((p,j)=>p.classList.toggle("on",j===i));artFade=0;if(tell)send({t:"page",i})};
  document.querySelectorAll(".tab").forEach((t,i)=>t.addEventListener("click",()=>showPage(i,true)));
- showPage(Math.max(0,Math.min(3,d.page|0)),false);
+ showPage(Math.max(0,Math.min(4,d.page|0)),false);
  document.getElementById("loading").remove();
  built=true;
 }
@@ -458,16 +490,88 @@ function drawCurve(pos){const g=curveScr.getContext("2d"),W=cW(),H=cH();g.shadow
  if(cHover){const m=fromS(cHover.x,cHover.y);const t=timeText(m.x)+"   "+valText(cEval(m.x));g.font="22px 'Share Tech Mono'";const tw=g.measureText(t).width+24;g.fillStyle="rgba(0,0,0,.7)";g.fillRect(x1-tw,y0+6,tw,34);g.fillStyle="#ffb39f";g.textAlign="right";g.fillText(t,x1-12,y0+30)}
  scanlines(g,W,H)}
 
+// ================= editor di curva generico (curva del rumble) =================
+class CurveEd{
+ constructor(cv,o){this.cv=cv;this.o=o;this.nodes=(o.nodes||[{x:0,y:0,t:0},{x:1,y:0,t:0}]).map(n=>({...n}));this.grid=8;this.busy=false;this.last=0;this.dirty=false;this.timer=0;this.hover=null;
+  this.P={l:84,r:16,t:16,b:34};this.drag=-1;this.handle=-1;this.attach()}
+ get W(){return this.cv.width} get H(){return this.cv.height}
+ toS(x,y){const P=this.P;return {x:P.l+x*(this.W-P.l-P.r),y:P.t+(1-(y+1)/2)*(this.H-P.t-P.b)}}
+ fromS(px,py){const P=this.P;return {x:Math.max(0,Math.min(1,(px-P.l)/(this.W-P.l-P.r))),y:Math.max(-1,Math.min(1,1-2*(py-P.t)/(this.H-P.t-P.b)))}}
+ eval(x){const n=this.nodes;if(x<=n[0].x)return n[0].y;for(let i=0;i<n.length-1;i++)if(x<=n[i+1].x){const w=n[i+1].x-n[i].x,u=w>1e-6?(x-n[i].x)/w:1;return n[i].y+(n[i+1].y-n[i].y)*bend(u,n[i].t)}return n[n.length-1].y}
+ hpos(i){const a=this.nodes[i],b=this.nodes[i+1];return this.toS((a.x+b.x)/2,a.y+(b.y-a.y)*bend(.5,a.t))}
+ set(n){this.nodes=n.map(x=>({...x}))}
+ changed(now){this.last=performance.now();this.dirty=true;if(now){this.flush();return}if(!this.timer)this.timer=setTimeout(()=>this.flush(),40)}
+ flush(){clearTimeout(this.timer);this.timer=0;if(!this.dirty)return;this.dirty=false;this.o.send(this.nodes.map(n=>[n.x,n.y,n.t]))}
+ remote(arr){if(this.busy||performance.now()-this.last<400)return;this.nodes=arr.map(a=>({x:a[0],y:a[1],t:a[2]}))}
+ attach(){const cv=this.cv;
+  const mpos=e=>{const r=cv.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width*this.W,y:(e.clientY-r.top)/r.height*this.H}};
+  const nodeAt=p=>{for(let i=this.nodes.length-1;i>=0;i--){const s=this.toS(this.nodes[i].x,this.nodes[i].y);if(Math.hypot(s.x-p.x,s.y-p.y)<20)return i}return -1};
+  const handleAt=p=>{for(let i=0;i<this.nodes.length-1;i++){if(this.nodes[i+1].x-this.nodes[i].x<.01)continue;const h=this.hpos(i);if(Math.hypot(h.x-p.x,h.y-p.y)<18)return i}return -1};
+  const snx=(x,f)=>f?x:Math.round(x*this.grid)/this.grid, sny=(y,f)=>f?y:Math.round(y*8)/8;
+  let hT=0,hY=0;
+  cv.addEventListener("pointerdown",e=>{cv.setPointerCapture(e.pointerId);this.busy=true;const p=mpos(e),f=e.shiftKey;
+   this.drag=nodeAt(p);this.handle=-1;const N=this.nodes;
+   if(this.drag>=0&&e.button===2){if(this.drag>0&&this.drag<N.length-1){N.splice(this.drag,1);this.changed(true)}this.drag=-1;return}
+   if(this.drag<0){this.handle=handleAt(p);if(this.handle>=0){hT=N[this.handle].t;hY=p.y;return}
+    if(e.button!==0)return;const m=this.fromS(p.x,p.y),x=Math.max(.001,Math.min(.999,snx(m.x,f)));let k=N.findIndex(n=>n.x>x);if(k<1)k=1;N.splice(k,0,{x,y:sny(m.y,f),t:N[k-1].t});this.drag=k;this.changed()}});
+  cv.addEventListener("pointermove",e=>{const p=mpos(e);this.hover=p;if(!cv.hasPointerCapture(e.pointerId))return;const f=e.shiftKey,N=this.nodes;
+   if(this.handle>=0){const a=N[this.handle],b=N[this.handle+1],dir=b.y>=a.y?1:-1;a.t=Math.max(-1,Math.min(1,hT+(p.y-hY)/(f?800:240)*dir));this.changed();return}
+   if(this.drag>=0){const n=N[this.drag],m=this.fromS(p.x,p.y);if(this.drag>0&&this.drag<N.length-1)n.x=Math.max(N[this.drag-1].x+.001,Math.min(N[this.drag+1].x-.001,snx(m.x,f)));n.y=sny(m.y,f);this.changed()}});
+  const up=()=>{this.drag=-1;this.handle=-1;this.busy=false;this.flush()};
+  cv.addEventListener("pointerup",up);cv.addEventListener("pointercancel",up);cv.addEventListener("pointerleave",()=>{this.hover=null});
+  cv.addEventListener("dblclick",e=>{const p=mpos(e),n=nodeAt(p);if(n>0&&n<this.nodes.length-1){this.nodes.splice(n,1);this.changed(true);return}const h=handleAt(p);if(h>=0){this.nodes[h].t=0;this.changed(true)}})}
+ draw(pos){const g=this.cv.getContext("2d"),W=this.W,H=this.H,P=this.P,x0=P.l,x1=W-P.r,y0=P.t,y1=H-P.b;g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);
+  const G=this.grid,dv=this.o.xDiv?this.o.xDiv():4;
+  for(let i=0;i<=G;i++){const x=x0+(x1-x0)*i/G;g.strokeStyle=(i*dv)%G===0?"rgba(255,70,40,.22)":"rgba(255,70,40,.09)";g.lineWidth=2;g.beginPath();g.moveTo(x,y0);g.lineTo(x,y1);g.stroke()}
+  g.font="18px 'Share Tech Mono'";g.textAlign="right";
+  for(let k=-2;k<=2;k++){const yv=k/2,y=this.toS(0,yv).y;g.strokeStyle="rgba(255,70,40,.12)";g.beginPath();g.moveTo(x0,y);g.lineTo(x1,y);g.stroke();g.fillStyle="#7a3a30";g.fillText(this.o.val(yv),x0-10,y+6)}
+  g.textAlign="center";for(let i=0;i<=4;i++){g.fillStyle="#7a3a30";g.fillText(this.o.time(i/4),x0+(x1-x0)*i/4,H-8)}
+  const path=new Path2D();for(let i=0;i<=400;i++){const x=i/400,q=this.toS(x,this.eval(x));i?path.lineTo(q.x,q.y):path.moveTo(q.x,q.y)}
+  const fill=new Path2D(path);fill.lineTo(x1,y1);fill.lineTo(x0,y1);fill.closePath();g.fillStyle="rgba(255,60,30,.16)";g.fill(fill);
+  glowLine(g,"#ff4a2a",4,16);g.stroke(path);g.shadowBlur=0;
+  for(let i=0;i<this.nodes.length-1;i++){if(this.nodes[i+1].x-this.nodes[i].x<.01)continue;const h=this.hpos(i);g.strokeStyle="rgba(255,190,160,.7)";g.lineWidth=3;g.beginPath();g.arc(h.x,h.y,7,0,7);g.stroke()}
+  for(const n of this.nodes){const q=this.toS(n.x,n.y);g.fillStyle="#080404";g.beginPath();g.arc(q.x,q.y,10,0,7);g.fill();glowLine(g,"#ffe2d0",3,10);g.stroke();g.shadowBlur=0}
+  if(pos>=0&&pos<1){const q=this.toS(pos,this.eval(pos));glowLine(g,"#7fd3ff",3,12);g.beginPath();g.moveTo(q.x,y0);g.lineTo(q.x,y1);g.stroke();g.fillStyle="#7fd3ff";g.beginPath();g.arc(q.x,q.y,8,0,7);g.fill();g.shadowBlur=0}
+  if(this.hover){const m=this.fromS(this.hover.x,this.hover.y);const t=this.o.time(m.x)+"   "+this.o.val(this.eval(m.x));g.font="20px 'Share Tech Mono'";const tw=g.measureText(t).width+24;g.fillStyle="rgba(0,0,0,.7)";g.fillRect(x1-tw,y0+4,tw,30);g.fillStyle="#ffb39f";g.textAlign="right";g.fillText(t,x1-12,y0+26)}
+  scanlines(g,W,H)}
+}
+// forme di partenza della curva del rumble (y: -1 = muto, +1 = pieno)
+function rShape(k){const N=(x,y,t=0)=>({x,y,t});
+ const S=[[N(0,-1),N(.05,-1,-.5),N(.6,1),N(1,1)],
+  [N(0,-1),N(.04,-1,-.5),N(.45,.9),N(.5,.2,-.4),N(.75,.9),N(1,1)],
+  [N(0,-1),N(.04,-1,-.6),N(.48,1),N(.5,-1),N(.54,-1,-.6),N(.98,1),N(1,1)],
+  [N(0,-1),N(.06,1),N(.249,1),N(.25,-1),N(.31,1),N(.499,1),N(.5,-1),N(.56,1),N(.749,1),N(.75,-1),N(.81,1),N(1,1)],
+  [N(0,-1),N(.08,1),N(.6,1),N(.62,-1),N(1,-1)],
+  [N(0,-1,.6),N(1,1)]];return S[k].map(n=>({...n}))}
+// volume teorico del rumble (stessa matematica del plugin) a t secondi dal colpo
+function rumbleGain(t){const beat=60/Math.max(40,bpm);
+ if(ON("rumbleDraw")){const L=[1,2,4][IX("rumbleDrawLen")]*beat;return (rcEd.eval(Math.min(1,t/L))+1)/2}
+ const D=V("rumbleDuck")/100,att=Math.max(1e-4,V("rumbleDuckAtt")/1000),hold=V("rumbleDuckHold")/1000,T=[.25,.5,1,2][IX("rumbleSync")]*beat,sh=IX("rumbleDuckShape");
+ let d;if(t<att)d=1-D*t/att;else if(t<att+hold)d=1-D;else{const u=Math.min(1,(t-att-hold)/T);const dn=[1-u,Math.pow(1-u,1.6),Math.pow(1-u,3.5),Math.sqrt(1-u),1-u*u*(3-2*u)][sh];d=1-D*dn}
+ const per=[0,.5,.25,1/6,.125,1/3,.75,.375,1][IX("rumblePulse")];let pg=1;
+ if(per>0){const Bo=V("rumbleBounce")/100,sw=V("rumbleSwing")/100*.5,v=((t/beat)/per)%2;const ph=v<1?v:(v<1+sw?1:(v-1-sw)/(1-sw));
+  const bs=IX("rumbleBShape");const dip=bs===1?Math.exp(-6*ph):bs===2?(ph<.5?1:0):bs===3?1-Math.abs(2*ph-1):Math.pow(1-ph,1+4*Bo);
+  pg=1-Bo*(1-V("rumbleBDecay")/100*Math.min(1,t/beat))*dip}
+ return d*pg}
+
 // ================= schermi delle altre pagine =================
-function drawRumble(tk){const g=rumbleScr.getContext("2d"),W=1652,H=192;g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);gridLines(g,W,H,16,4);
- const per=[0,.5,.25,1/6,.125][IX("rumblePulse")],duckB=[.25,.5,1,2][IX("rumbleSync")],Bo=V("rumbleBounce")/100,D=V("rumbleDuck")/100,on=ON("rumbleOn");
- const env=x=>{const beats=x*2;const kb=beats%1;let dk=1-D*Math.pow(1-Math.min(1,kb/duckB),1.6);let pg=1;if(per>0){const ph=(beats/per)%1;pg=1-Bo*Math.pow(1-ph,1+4*Bo)}return dk*pg*(.55+.45*V("rumbleSize"))};
- const path=new Path2D();for(let i=0;i<=W;i+=3){const x=i/W,y=H-12-env(x)*(H-30)*Math.min(1,Math.pow(10,V("rumbleLevel")/20)*2);i?path.lineTo(i,y):path.moveTo(i,y)}
- glowLine(g,on?"#ff5a2a":"#5a4a45",3.5,on?14:0);g.stroke(path);g.shadowBlur=0;
- for(let k=0;k<2;k++){g.fillStyle="rgba(255,200,170,.6)";g.fillRect(k*W/2,0,4,H)}
- const beat=60/Math.max(40,bpm);if(tk<beat*2){g.fillStyle="#7fd3ff";g.fillRect(tk/beat/2*W,0,3,H)}
- g.font="22px 'Share Tech Mono'";g.fillStyle="#7a3a30";g.textAlign="left";
- const ty=CH("rumbleType")[IX("rumbleType")]||"";g.fillText((IX("rumbleType")===7&&irName?irName.toUpperCase():ty)+"  ·  DUCK "+CH("rumbleSync")[IX("rumbleSync")]+"  ·  PULSE "+CH("rumblePulse")[IX("rumblePulse")]+"  ·  "+Math.round(bpm)+" BPM",14,30);
+function drawRumble(tk){const g=rumbleScr.getContext("2d"),W=rumbleScr.width,H=rumbleScr.height;g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);gridLines(g,W,H,16,4);
+ const on=ON("rumbleOn"),beat=60/Math.max(40,bpm),span=2*beat,base=H-8,top=44,hh=base-top;
+ // segnali reali dall'ultimo colpo (picchi ogni 5 ms): kick chiaro, rumble arancione
+ if(on&&EK.length){const bw=.005/span*W,mx=Math.max(.05,...EK,...ER);
+  for(let j=0;j<EK.length;j++){const x=j*bw;if(x>W)break;const hk=Math.min(1,EK[j]/mx)*hh,hr=Math.min(1,ER[j]/mx)*hh;
+   g.fillStyle="rgba(220,214,200,.28)";g.fillRect(x,base-hk,Math.ceil(bw),hk);
+   g.fillStyle="rgba(255,90,40,.55)";g.fillRect(x,base-hr,Math.ceil(bw),hr)}}
+ // guida: volume del rumble secondo Duck/Bounce (o curva disegnata)
+ const path=new Path2D();for(let i=0;i<=W;i+=3){const y=base-rumbleGain(i/W*span)*hh;i?path.lineTo(i,y):path.moveTo(i,y)}
+ glowLine(g,on?"#ff5a2a":"#5a4a45",3,on?12:0);g.stroke(path);g.shadowBlur=0;
+ for(let k=0;k<2;k++){g.fillStyle="rgba(255,200,170,.6)";g.fillRect(k*W/2,top-6,4,H)}
+ if(tk<span){g.fillStyle="#7fd3ff";g.fillRect(tk/span*W,top-6,3,H)}
+ g.font="20px 'Share Tech Mono'";g.textAlign="left";
+ const ty=CH("rumbleType")[IX("rumbleType")]||"";
+ g.fillStyle="#a05a4a";g.fillText((IX("rumbleType")===7&&irName?irName.toUpperCase():ty)+"  ·  "+(ON("rumbleDraw")?"DRAW":"DUCK "+CH("rumbleSync")[IX("rumbleSync")]+" · PULSE "+CH("rumblePulse")[IX("rumblePulse")])+"  ·  "+Math.round(bpm)+" BPM",14,28);
+ g.fillStyle="rgba(220,214,200,.6)";g.fillRect(14,H-26,16,8);g.fillStyle="#8d8a83";g.fillText("KICK",36,H-16);
+ g.fillStyle="rgba(255,90,40,.8)";g.fillRect(100,H-26,16,8);g.fillStyle="#8d8a83";g.fillText("RUMBLE",122,H-16);
  scanlines(g,W,H);
  // fase kick/rumble sulle basse (disegnata sopra le scanline, così resta leggibile)
  {const x0=W-380,y0=12,w=360,h=24;const rc=M.rc;const has=on&&rc!==undefined&&rc<1.5;
@@ -482,13 +586,16 @@ function drawRumble(tk){const g=rumbleScr.getContext("2d"),W=1652,H=192;g.shadow
   if(has){const nx=x0+(v+1)/2*w;g.fillStyle=col;g.shadowColor=col;g.shadowBlur=12;g.fillRect(nx-4,y0-3,8,h+6);g.shadowBlur=0}
   g.fillStyle="#a05a4a";g.font="16px 'Share Tech Mono'";g.textAlign="left";g.fillText("OUT −1",x0,y0+h+20);g.textAlign="right";g.fillText("+1 IN",x0+w,y0+h+20)}}
 let rcS=0;
-function drawKeys(){const g=keysScr.getContext("2d"),W=912,H=280;g.shadowBlur=0;g.fillStyle="#0b0b0c";g.fillRect(0,0,W,H);
- const key=IX("resoKey"),notes=(CIV[IX("resoChord")]||[0]).map(i=>key+i),whites=[0,2,4,5,7,9,11],blacks={1:0,3:1,6:3,8:4,10:5};const ww=W/14,on=ON("resoOn");
- const lit=n=>notes.includes(n);
- for(let o=0;o<2;o++)whites.forEach((n,i)=>{const x=(o*7+i)*ww,l=lit(n+12*o)&&on;g.fillStyle=l?"#ff5a3a":"#d8d2c4";if(l){g.shadowColor="#ff3a24";g.shadowBlur=24}g.fillRect(x+3,10,ww-6,H-20);g.shadowBlur=0;
-  if(n+12*o===key){g.fillStyle="#2a0c09";g.font="600 22px Oswald";g.textAlign="center";g.fillText(NOTES[key]+(IX("resoOct")+1),x+ww/2,H-28)}});
- for(let o=0;o<2;o++)Object.entries(blacks).forEach(([n,i])=>{n=+n;const x=(o*7+i+1)*ww-ww*.3,l=lit(n+12*o)&&on;g.fillStyle=l?"#ff3a24":"#17181a";if(l){g.shadowColor="#ff3a24";g.shadowBlur=24}g.fillRect(x,10,ww*.6,H*.58);g.shadowBlur=0});
- g.fillStyle="rgba(255,255,255,.05)";g.fillRect(0,0,W,30)}
+function drawKeys(){const g=keysScr.getContext("2d"),W=keysScr.width,H=keysScr.height;g.shadowBlur=0;g.fillStyle="#0b0b0c";g.fillRect(0,0,W,H);
+ const key=IX("resoKey"),oct=IX("resoOct")+1,notes=(CIV[IX("resoChord")]||[0]).map(i=>key+i),whites=[0,2,4,5,7,9,11],blacks={1:0,3:1,6:3,8:4,10:5};
+ const O=3,ww=W/(7*O),on=ON("resoOn"),lit=n=>notes.includes(n),top=16,kh=H-32;
+ for(let o=0;o<O;o++)whites.forEach((n,i)=>{const x=(o*7+i)*ww,nn=n+12*o,l=lit(nn)&&on;g.fillStyle=l?"#ff5a3a":"#d8d2c4";if(l){g.shadowColor="#ff3a24";g.shadowBlur=26}
+  g.fillRect(x+3,top,ww-6,kh);g.shadowBlur=0;
+  if(lit(nn)){g.fillStyle=on?"#2a0c09":"#6a5a55";g.font="600 24px Oswald";g.textAlign="center";g.fillText(NOTES[nn%12]+(oct+Math.floor(nn/12)),x+ww/2,top+kh-22)}
+  else if(n===0){g.fillStyle="#8d8a83";g.font="18px Oswald";g.textAlign="center";g.fillText("C"+(oct+o),x+ww/2,top+kh-22)}});
+ for(let o=0;o<O;o++)Object.entries(blacks).forEach(([n,i])=>{n=+n;const nn=n+12*o,x=(o*7+i+1)*ww-ww*.3,l=lit(nn)&&on;g.fillStyle=l?"#ff3a24":"#17181a";if(l){g.shadowColor="#ff3a24";g.shadowBlur=26}
+  g.fillRect(x,top,ww*.6,kh*.6);g.shadowBlur=0;if(lit(nn)){g.fillStyle="#fff";g.font="600 18px Oswald";g.textAlign="center";g.fillText(NOTES[nn%12],x+ww*.3,top+kh*.6-14)}});
+ g.fillStyle="rgba(255,255,255,.05)";g.fillRect(0,0,W,top+20)}
 const envV=t=>{const a=V("envAtt")/1000,h=V("envHold")/1000,d=V("envDec")/1000,su=V("envSus")/100;if(t<a)return t/Math.max(a,1e-4);if(t<a+h)return 1;return su+(1-su)*Math.pow(.001,Math.min(1,(t-a-h)/Math.max(d,1e-3)))};
 function drawEnv(tk){const g=envScr.getContext("2d"),W=768,H=380,on=ON("envOn");g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);gridLines(g,W,H,8,4);
  const tot=Math.max(.3,(V("envAtt")+V("envHold")+V("envDec"))/1000*1.25),path=new Path2D();
@@ -590,8 +697,8 @@ function drawSparks(){fg.setTransform(2,0,0,2,0,0);fg.clearRect(0,0,1472,680);if
  sparks=sparks.filter(s=>s.l>0&&s.y<700);fg.globalCompositeOperation="source-over"}
 
 // ================= artwork per sezione =================
-const ART=[1,2,3,4].map(k=>Object.assign(new Image(),{src:`art${k}_panel.webp`}));
-const ARTNAMES=["DISTORTION","RUMBLE GENERATOR","CURVE","MODULATION"];
+const ART=[1,2,5,3,4].map(k=>Object.assign(new Image(),{src:`art${k}_panel.webp`}));
+const ARTNAMES=["DISTORTION","RUMBLE GENERATOR","RESONANCE","CURVE","MODULATION"];
 let artFade=1;
 const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
 function drawArt(t){const cv=document.getElementById("artpc"),img=ART[curPage],W=440,H=1048,hit=ON("bypass")?0:hitE,dark=.12;const g=cv.getContext("2d");g.clearRect(0,0,W,H);if(!img.complete||!img.naturalWidth)return;
@@ -617,6 +724,8 @@ function onTick(d){
  if(d.presets)setPresets(d.presets,d.nFactory,d.banks,d.bankList);
  if(d.pr!==undefined||d.presets){if(d.pr!==undefined)program=d.pr;refresh("program")}
  if(d.cv&&!cBusy&&performance.now()-lastLocalCurve>400)cNodes=d.cv.map(a=>({x:a[0],y:a[1],t:a[2]}));
+ if(d.rcv&&rcEd)rcEd.remote(d.rcv);
+ if(d.ek){EK=d.ek.map(v=>v/1000);ER=d.er.map(v=>v/1000)}
  if(d.ir!==undefined){irName=d.ir;if(irBtn)irBtn.textContent=irName||"Load IR..."}}
 
 // ================= ciclo principale =================
@@ -638,9 +747,10 @@ function frameBody(){
  ledHit.classList.toggle("on",hitE>.4);ledGate.classList.toggle("on",V("gate")>-79.9&&M.g>0.5);ledClip.classList.toggle("on",M.o>.98);
  for(const k of knobs){if(k.glow>0.01){k.glow*=.9;drawKnob(k)}}
  drawArt(now);
- if(curPage===1){drawRumble(tk);drawKeys()}
- else if(curPage===2){const len=[V("curveLen")/1000,.25,.5,1,2,4][IX("curveSync")];const L=IX("curveSync")?len*60/Math.max(40,bpm):len;drawCurve(ON("curveOn")?tk/L:-1)}
- else if(curPage===3){drawEnv(tk);drawLfo()}
+ if(curPage===1){drawRumble(tk);if(ON("rumbleDraw"))rcEd.draw(ON("rumbleOn")?tk/([1,2,4][IX("rumbleDrawLen")]*60/Math.max(40,bpm)):-1)}
+ else if(curPage===2){drawKeys()}
+ else if(curPage===3){const len=[V("curveLen")/1000,.25,.5,1,2,4][IX("curveSync")];const L=IX("curveSync")?len*60/Math.max(40,bpm):len;drawCurve(ON("curveOn")?tk/L:-1)}
+ else if(curPage===4){drawEnv(tk);drawLfo()}
  drawSparks()}
 requestAnimationFrame(frame);
 

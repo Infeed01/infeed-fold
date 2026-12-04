@@ -55,6 +55,8 @@ public:
         o->setProperty ("program", lastProgram = proc.getCurrentProgram());
         o->setProperty ("curve", curveVar (proc.getCurve()));
         lastCurveVersion = proc.curveVersion.load();
+        o->setProperty ("rcurve", curveVar (proc.getRumbleCurve()));
+        lastRcVersion = proc.rumbleCurveVersion.load();
         o->setProperty ("ir", lastIr = proc.getUserIRName());
         o->setProperty ("version", JucePlugin_VersionString);
         return juce::var (o);
@@ -123,6 +125,26 @@ public:
             lastCurveVersion = proc.curveVersion.load();
             o->setProperty ("cv", curveVar (proc.getCurve()));
         }
+        if (proc.rumbleCurveVersion.load() != lastRcVersion)
+        {
+            lastRcVersion = proc.rumbleCurveVersion.load();
+            o->setProperty ("rcv", curveVar (proc.getRumbleCurve()));
+        }
+        // inviluppi reali di kick e rumble dall'ultimo colpo (picchi ogni 5 ms)
+        {
+            const int ec = proc.envCount.load();
+            if (ec != lastEnvCount)
+            {
+                lastEnvCount = ec;
+                juce::Array<juce::var> k, r;
+                for (int j = 0; j < ec; ++j)
+                {
+                    k.add (juce::roundToInt (proc.kickEnv[(size_t) j].load() * 1000.0f));
+                    r.add (juce::roundToInt (proc.rumEnv[(size_t) j].load() * 1000.0f));
+                }
+                o->setProperty ("ek", k); o->setProperty ("er", r);
+            }
+        }
         const auto ir = proc.getUserIRName();
         if (ir != lastIr) o->setProperty ("ir", lastIr = ir);
         return juce::var (o);
@@ -145,11 +167,16 @@ public:
             proc.setCurrentProgram ((int) msg.getProperty ("i", 0));
             proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
         }
-        else if (t == "page") proc.uiPage = juce::jlimit (0, 3, (int) msg.getProperty ("i", 0));
+        else if (t == "page") proc.uiPage = juce::jlimit (0, 4, (int) msg.getProperty ("i", 0));
         else if (t == "savePreset") proc.saveUserPreset (msg.getProperty ("name", "").toString(), msg.getProperty ("bank", "").toString());
         else if (t == "rescan") proc.rescanUserPresets();
         else if (t == "deletePreset") proc.deleteUserPreset ((int) msg.getProperty ("i", -1));
         else if (t == "setText" && r != nullptr) setFromText (*r, msg.getProperty ("text", "").toString());
+        else if (t == "rcurve")
+        {
+            auto nodes = parseNodes (msg);
+            if (nodes.size() >= 2) { proc.setRumbleCurve (nodes); lastRcVersion = proc.rumbleCurveVersion.load(); }
+        }
         else if (t == "curve")
         {
             std::vector<curve::Node> nodes;
@@ -225,6 +252,22 @@ public:
     }
 
 private:
+    static std::vector<curve::Node> parseNodes (const juce::var& msg)
+    {
+        std::vector<curve::Node> nodes;
+        if (auto* arr = msg.getProperty ("nodes", juce::var()).getArray())
+            for (auto& e : *arr)
+                if (auto* a = e.getArray(); a != nullptr && a->size() >= 3)
+                    nodes.push_back ({ juce::jlimit (0.0f, 1.0f, (float) (double) (*a)[0]),
+                                       juce::jlimit (-1.0f, 1.0f, (float) (double) (*a)[1]),
+                                       juce::jlimit (-1.0f, 1.0f, (float) (double) (*a)[2]) });
+        if (nodes.size() >= 2)
+        {
+            std::sort (nodes.begin(), nodes.end(), [] (const curve::Node& a, const curve::Node& b) { return a.x < b.x; });
+            nodes.front().x = 0.0f; nodes.back().x = 1.0f;
+        }
+        return nodes;
+    }
     juce::var bankOfPresets()
     {
         juce::Array<juce::var> b;
@@ -254,6 +297,6 @@ private:
     FoldProcessor& proc;
     std::vector<juce::RangedAudioParameter*> params;
     std::vector<float> lastSent;
-    int lastProgram = -1, lastCurveVersion = -1, lastScopeWrite = -1, lastPresetVersion = -1;
+    int lastProgram = -1, lastCurveVersion = -1, lastScopeWrite = -1, lastPresetVersion = -1, lastRcVersion = -1, lastEnvCount = -1;
     juce::String lastIr;
 };
