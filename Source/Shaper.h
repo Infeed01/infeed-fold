@@ -101,7 +101,9 @@ namespace fold
                 // c = durezza del ginocchio: da tanh morbido a quasi squadra
                 const float p = 1.0f + 9.0f * c;
                 const float ax = std::abs (x);
-                const float y = ax / std::pow (1.0f + std::pow (ax, 2.0f * p), 1.0f / (2.0f * p));
+                // sopra 1 si usa la forma equivalente 1/(1+ax^-2p)^(1/2p): niente overflow (prima i picchi forti davano 0)
+                const float y = ax <= 1.0f ? ax / std::pow (1.0f + std::pow (ax, 2.0f * p), 1.0f / (2.0f * p))
+                                           : 1.0f / std::pow (1.0f + std::pow (ax, -2.0f * p), 1.0f / (2.0f * p));
                 return std::copysign (y, x);
             }
             case HardClip:

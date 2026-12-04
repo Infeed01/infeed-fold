@@ -123,7 +123,7 @@ private:
     // Sub Keep: la parte alta è un passa-alto (12 dB/ott), il sub è "ingresso meno parte alta":
     // sommati ridanno l'ingresso esatto, quindi il low end non viene mai sfasato
     juce::dsp::LinkwitzRileyFilter<float> subHpDry, subHpHigh;     // 24 dB/ott, in fase sulle basse profonde
-    juce::dsp::StateVariableTPTFilter<float> subPostHp;              // dopo la distorsione: toglie le basse che la distorsione crea
+    juce::dsp::StateVariableTPTFilter<float> subPostHp, subPostHpDry;   // il gemello serve a ricavare il sub dalla stessa catena              // dopo la distorsione: toglie le basse che la distorsione crea
     juce::dsp::StateVariableTPTFilter<float> tone;
     juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> focus;
     float focusFreqSet = -1.0f, focusGainSet = -100.0f;

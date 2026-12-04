@@ -430,7 +430,7 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     juce::dsp::ProcessSpec spec { sr, (juce::uint32) maxBlock, nch };
     for (auto* f : { &subHpDry, &subHpHigh }) { f->prepare (spec); f->setType (juce::dsp::LinkwitzRileyFilterType::highpass); }
-    subPostHp.prepare (spec); subPostHp.setType (juce::dsp::StateVariableTPTFilterType::highpass); subPostHp.setResonance (0.70710678f);
+    for (auto* f : { &subPostHp, &subPostHpDry }) { f->prepare (spec); f->setType (juce::dsp::StateVariableTPTFilterType::highpass); f->setResonance (0.70710678f); }
     tone.prepare (spec);   tone.setType (juce::dsp::StateVariableTPTFilterType::lowpass); tone.setResonance (0.6f);
     focus.prepare (spec);  focusFreqSet = -1.0f;
     dryDelay.prepare (spec); lowDelay.prepare (spec);
@@ -751,6 +751,10 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         // sub = ingresso pulito meno la sua parte alta (complementare: nessuno sfasamento del low end)
         for (int ch = 0; ch < nch; ++ch) lowBuf.copyFrom (ch, 0, dryBuf, ch, 0, len);
         subHpDry.process (juce::dsp::ProcessContextReplacing<float> (lowBlock));
+        // stessa catena della parte alta (passa-alto del crossover + passa-alto dopo la distorsione):
+        // così sub + parte alta (non distorta) ridanno esattamente l'ingresso
+        subPostHpDry.setCutoffFrequency (subF);
+        subPostHpDry.process (juce::dsp::ProcessContextReplacing<float> (lowBlock));
         for (int ch = 0; ch < nch; ++ch)
         {
             auto* lo = lowBuf.getWritePointer (ch); const auto* d = dryBuf.getReadPointer (ch);
