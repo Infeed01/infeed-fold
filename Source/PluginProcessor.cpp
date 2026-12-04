@@ -200,14 +200,28 @@ const std::vector<Preset>& FoldProcessor::presets()
     return list;
 }
 
-int FoldProcessor::getNumPrograms() { return (int) presets().size(); }
-const juce::String FoldProcessor::getProgramName (int i) { return juce::isPositiveAndBelow (i, getNumPrograms()) ? presets()[(size_t) i].name : ""; }
+int FoldProcessor::getNumPrograms() { return numFactoryPresets() + userPresets.size(); }
+const juce::String FoldProcessor::getProgramName (int i)
+{
+    if (juce::isPositiveAndBelow (i, numFactoryPresets())) return presets()[(size_t) i].name;
+    if (isUserPreset (i)) return userPresets[i - numFactoryPresets()].getFileNameWithoutExtension();
+    return {};
+}
 
 void FoldProcessor::setCurrentProgram (int index)
 {
     if (! juce::isPositiveAndBelow (index, getNumPrograms())) return;
     // alcuni host richiamano il programma corrente da soli: non deve cancellare le modifiche dell'utente
     if (index == currentProgram) return;
+    if (isUserPreset (index))
+    {
+        if (auto xml = juce::XmlDocument::parse (userPresets[index - numFactoryPresets()]))
+        {
+            currentProgram = index;
+            applyPresetState (juce::ValueTree::fromXml (*xml), false);
+        }
+        return;
+    }
     currentProgram = index;
     // prima tutto ai valori di default, poi i valori del preset
     for (auto* prm : getParameters())
@@ -218,12 +232,82 @@ void FoldProcessor::setCurrentProgram (int index)
     setCurve (curve::shape (presets()[(size_t) index].curveShape));
 }
 
+juce::File FoldProcessor::userPresetDir()
+{
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("INFEED").getChildFile ("FORGE KICK").getChildFile ("Presets");
+}
+
+void FoldProcessor::rescanUserPresets()
+{
+    auto files = userPresetDir().findChildFiles (juce::File::findFiles, false, "*.fkpreset");
+    files.sort();
+    userPresets = files;
+    ++presetListVersion;
+}
+
+juce::ValueTree FoldProcessor::stateForPreset()
+{
+    auto state = apvts.copyState();
+    state.setProperty ("curve", curve::toString (getCurve()), nullptr);
+    { const juce::ScopedLock sl (irLock); state.setProperty ("irPath", irPath, nullptr); }
+    return state;
+}
+
+void FoldProcessor::applyPresetState (const juce::ValueTree& vt, bool keepIr)
+{
+    // valori dei parametri uno per uno (così l'host li vede), tranne oversampling e bypass
+    for (auto* prm : getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
+        {
+            const auto id = r->getParameterID();
+            if (id == "os" || id == "bypass") continue;
+            float v = r->convertFrom0to1 (r->getDefaultValue());
+            for (const auto& child : vt)
+                if (child.getProperty ("id").toString() == id) { v = (float) child.getProperty ("value", v); break; }
+            r->setValueNotifyingHost (r->convertTo0to1 (v));
+        }
+    setCurve (curve::fromString (vt.getProperty ("curve", curve::toString (curve::flat())).toString()));
+    if (! keepIr)
+    {
+        const juce::File f (vt.getProperty ("irPath", "").toString());
+        { const juce::ScopedLock sl (irLock); irPath = f.existsAsFile() ? f.getFullPathName() : juce::String(); }
+        irTypeLoaded = -1; triggerAsyncUpdate();
+    }
+}
+
+bool FoldProcessor::saveUserPreset (const juce::String& rawName)
+{
+    const auto name = juce::File::createLegalFileName (rawName.trim()).substring (0, 60);
+    if (name.isEmpty()) return false;
+    auto dir = userPresetDir();
+    if (! dir.createDirectory()) return false;
+    auto f = dir.getChildFile (name + ".fkpreset");
+    auto state = stateForPreset();
+    state.setProperty ("presetName", name, nullptr);
+    if (auto xml = state.createXml())
+        if (! xml->writeTo (f)) return false;
+    rescanUserPresets();
+    const int idx = userPresets.indexOf (f);
+    if (idx >= 0) currentProgram = numFactoryPresets() + idx;
+    return true;
+}
+
+bool FoldProcessor::deleteUserPreset (int index)
+{
+    if (! isUserPreset (index)) return false;
+    const bool ok = userPresets[index - numFactoryPresets()].moveToTrash() || userPresets[index - numFactoryPresets()].deleteFile();
+    rescanUserPresets();
+    if (currentProgram >= getNumPrograms() || currentProgram == index) currentProgram = 0;
+    return ok;
+}
+
 FoldProcessor::FoldProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
     rebuildLut(); rebuildLut();
+    rescanUserPresets();
 }
 
 bool FoldProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -237,6 +321,7 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     sr = sampleRate;
     maxBlock = juce::jmax (1, samplesPerBlock);
+    loadMeter.reset (sampleRate, samplesPerBlock);
     const auto nch = (juce::uint32) juce::jmax (1, getTotalNumOutputChannels());
 
     for (int i = 1; i < 4; ++i)
@@ -318,6 +403,7 @@ void FoldProcessor::updateOversampling (int index)
 void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+    juce::AudioProcessLoadMeasurer::ScopedTimer loadTimer (loadMeter, buffer.getNumSamples());
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear (ch, 0, buffer.getNumSamples());
 
@@ -700,6 +786,7 @@ void FoldProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("program", currentProgram, nullptr);
+    state.setProperty ("uiPage", uiPage.load(), nullptr);
     state.setProperty ("curve", curve::toString (getCurve()), nullptr);
     { const juce::ScopedLock sl (irLock); state.setProperty ("irPath", irPath, nullptr); }
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
@@ -711,7 +798,8 @@ void FoldProcessor::setStateInformation (const void* data, int sizeInBytes)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto vt = juce::ValueTree::fromXml (*xml);
-            currentProgram = vt.getProperty ("program", 0);
+            currentProgram = juce::jlimit (0, juce::jmax (0, getNumPrograms() - 1), (int) vt.getProperty ("program", 0));
+            uiPage = juce::jlimit (0, 3, (int) vt.getProperty ("uiPage", 0));
             apvts.replaceState (vt);
             { const juce::ScopedLock sl (irLock); irPath = vt.getProperty ("irPath", "").toString(); }
             setCurve (curve::fromString (vt.getProperty ("curve", curve::toString (curve::flat())).toString()));

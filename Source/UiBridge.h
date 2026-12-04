@@ -46,9 +46,10 @@ public:
             lastSent[i] = r.getValue();
         }
         o->setProperty ("params", list);
-        juce::Array<juce::var> pr;
-        for (int i = 0; i < proc.getNumPrograms(); ++i) pr.add (proc.getProgramName (i));
-        o->setProperty ("presets", pr);
+        o->setProperty ("presets", presetList());
+        o->setProperty ("nFactory", proc.numFactoryPresets());
+        lastPresetVersion = proc.presetListVersion.load();
+        o->setProperty ("page", proc.uiPage.load());
         o->setProperty ("program", lastProgram = proc.getCurrentProgram());
         o->setProperty ("curve", curveVar (proc.getCurve()));
         lastCurveVersion = proc.curveVersion.load();
@@ -86,6 +87,7 @@ public:
         m->setProperty ("b", round3 (proc.bpmView.load()));
         m->setProperty ("ag", round3 (proc.autoGainDb.load()));
         m->setProperty ("r", round3 (proc.rumblePeak.load()));
+        m->setProperty ("cpu", round3 ((float) proc.loadMeter.getLoadAsProportion()));
         o->setProperty ("m", juce::var (m));
 
         // forma d'onda in ingresso dall'ultimo colpo (per lo schermo CRT)
@@ -103,6 +105,13 @@ public:
             o->setProperty ("sr", proc.scopeRate);
         }
 
+        if (proc.presetListVersion.load() != lastPresetVersion)
+        {
+            lastPresetVersion = proc.presetListVersion.load();
+            o->setProperty ("presets", presetList());
+            o->setProperty ("nFactory", proc.numFactoryPresets());
+            o->setProperty ("pr", lastProgram = proc.getCurrentProgram());
+        }
         if (proc.getCurrentProgram() != lastProgram) o->setProperty ("pr", lastProgram = proc.getCurrentProgram());
         if (proc.curveVersion.load() != lastCurveVersion)
         {
@@ -131,6 +140,10 @@ public:
             proc.setCurrentProgram ((int) msg.getProperty ("i", 0));
             proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
         }
+        else if (t == "page") proc.uiPage = juce::jlimit (0, 3, (int) msg.getProperty ("i", 0));
+        else if (t == "savePreset") proc.saveUserPreset (msg.getProperty ("name", "").toString());
+        else if (t == "deletePreset") proc.deleteUserPreset ((int) msg.getProperty ("i", -1));
+        else if (t == "setText" && r != nullptr) setFromText (*r, msg.getProperty ("text", "").toString());
         else if (t == "curve")
         {
             std::vector<curve::Node> nodes;
@@ -150,7 +163,68 @@ public:
         }
     }
 
+    // valore scritto a mano sotto un knob: cerca la posizione del knob che mostra quel numero,
+    // così funziona con qualsiasi unità (dB, Hz, kHz, %, ms) senza conoscerla
+    static void setFromText (juce::RangedAudioParameter& r, const juce::String& typed)
+    {
+        const auto t = typed.trim().toLowerCase();
+        if (t.isEmpty()) return;
+        auto num = [] (const juce::String& s, double& out) -> bool
+        {
+            const auto x = s.trim().toLowerCase();
+            const auto digits = x.retainCharacters ("0123456789.,-+");
+            if (! digits.containsAnyOf ("0123456789")) return false;
+            out = digits.replaceCharacter (',', '.').getDoubleValue();
+            if (x.contains ("k")) out *= 1000.0;
+            return true;
+        };
+        auto at = [&] (float n, double fallback) { double v; return num (r.getText (n, 64), v) ? v : fallback; };
+        const double lo = at (0.0f, -1.0e30), hi = at (1.0f, 1.0e30);
+        double target;
+        if (! num (t, target))
+        {
+            // "off", "-inf"...: vai all'estremo che mostra lo stesso testo
+            const auto t0 = r.getText (0.0f, 64).toLowerCase(), t1 = r.getText (1.0f, 64).toLowerCase();
+            const float n = t1.contains (t) ? 1.0f : (t0.contains (t) ? 0.0f : -1.0f);
+            if (n >= 0.0f) { r.beginChangeGesture(); r.setValueNotifyingHost (n); r.endChangeGesture(); }
+            return;
+        }
+        const bool up = hi >= lo;
+        float a = 0.0f, b = 1.0f;
+        for (int k = 0; k < 40; ++k)
+        {
+            const float m = 0.5f * (a + b);
+            const double v = at (m, m < 0.5f ? (up ? -1.0e30 : 1.0e30) : (up ? 1.0e30 : -1.0e30));
+            if ((v < target) == up) a = m; else b = m;
+        }
+        float n = 0.5f * (a + b);
+        // il testo è arrotondato: se il numero mostrato è proporzionale al valore vero (dB, Hz, ms, %),
+        // calcola direttamente il valore esatto e controlla che il testo risultante torni
+        if (auto* f = dynamic_cast<juce::AudioParameterFloat*> (&r))
+        {
+            // il numero mostrato di solito è il valore vero (dB, Hz, ms) oppure x100 (percentuali)
+            const auto& rg = f->getNormalisableRange();
+            for (double k : { 1.0, 100.0, 0.001, 1000.0, 0.01 })
+            {
+                const double real = target / k;
+                if (real < rg.start - 1.0e-6 || real > rg.end + 1.0e-6) continue;
+                const float ne = f->convertTo0to1 ((float) real);
+                double back;
+                if (num (r.getText (ne, 64), back) && std::abs (back - target) <= juce::jmax (0.005 * std::abs (target), 0.051))
+                { n = ne; break; }
+            }
+            n = f->convertTo0to1 (f->convertFrom0to1 (n));   // aggancia allo step del parametro
+        }
+        r.beginChangeGesture(); r.setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, n)); r.endChangeGesture();
+    }
+
 private:
+    juce::var presetList()
+    {
+        juce::Array<juce::var> pr;
+        for (int i = 0; i < proc.getNumPrograms(); ++i) pr.add (proc.getProgramName (i));
+        return pr;
+    }
     static double round3 (float v) { return std::round ((double) v * 1000.0) / 1000.0; }
     static juce::var curveVar (const std::vector<curve::Node>& n)
     {
@@ -162,6 +236,6 @@ private:
     FoldProcessor& proc;
     std::vector<juce::RangedAudioParameter*> params;
     std::vector<float> lastSent;
-    int lastProgram = -1, lastCurveVersion = -1, lastScopeWrite = -1;
+    int lastProgram = -1, lastCurveVersion = -1, lastScopeWrite = -1, lastPresetVersion = -1;
     juce::String lastIr;
 };

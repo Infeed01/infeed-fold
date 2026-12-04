@@ -41,6 +41,17 @@ public:
     const juce::String getProgramName (int index) override;
     void changeProgramName (int, const juce::String&) override {}
 
+    // preset personali: file in ~/Music/INFEED/FORGE KICK/Presets, elencati dopo quelli di fabbrica
+    static juce::File userPresetDir();
+    void rescanUserPresets();
+    int numFactoryPresets() const { return (int) presets().size(); }
+    bool isUserPreset (int i) const { return i >= numFactoryPresets() && i < numFactoryPresets() + (int) userPresets.size(); }
+    bool saveUserPreset (const juce::String& name);   // salva lo stato attuale e lo seleziona
+    bool deleteUserPreset (int index);
+    std::atomic<int> presetListVersion { 0 };
+    std::atomic<int> uiPage { 0 };                    // pagina aperta nell'interfaccia (salvata col progetto)
+    juce::AudioProcessLoadMeasurer loadMeter;          // solo per il test del consumo CPU
+
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
@@ -76,6 +87,9 @@ private:
     std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 4> oversamplers;
     int currentOs = -1, latency = 0, currentProgram = 0;
     int scopeDecim = 1, scopeCount = 0;
+    juce::Array<juce::File> userPresets;
+    juce::ValueTree stateForPreset();
+    void applyPresetState (const juce::ValueTree& vt, bool keepIr);
     juce::SpinLock lutWriteLock;
     juce::CriticalSection irLock;
     juce::String irPath;   // percorso della IR personale (fuori dal ValueTree: si legge da più thread)

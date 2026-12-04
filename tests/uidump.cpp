@@ -31,6 +31,23 @@ int main()
     msg.getDynamicObject()->setProperty ("id", "drive"); msg.getDynamicObject()->setProperty ("n", 0.5);
     br.handle (msg);
     auto t2 = juce::JSON::toString (br.makeTick(), true);
+    // valori scritti a mano
+    for (auto [id, txt] : std::vector<std::pair<const char*, const char*>> { {"drive","12"},{"drive","12 dB"},{"tone","9k"},{"tone","4500"},{"focusFreq","120"},{"charA","35"},{"gate","off"},{"gate","-40"},{"out","-6"},{"envDec","250"},{"lfoRate","2.5"},{"rumbleSize","80"} })
+    {
+        auto* r = p.apvts.getParameter (id);
+        UiBridge::setFromText (*r, txt);
+        fprintf (stderr, "  %-10s typed %-6s -> %s\n", id, txt, r->getCurrentValueAsText().toRawUTF8());
+    }
+    // preset personali
+    {
+        const int before = p.getNumPrograms();
+        const bool ok = p.saveUserPreset ("Test Kick ÜBER/1");
+        fprintf (stderr, "  save=%d programs %d -> %d, current=%d name=%s\n", ok, before, p.getNumPrograms(), p.getCurrentProgram(), p.getProgramName (p.getCurrentProgram()).toRawUTF8());
+        p.setCurrentProgram (0); p.setCurrentProgram (before);
+        fprintf (stderr, "  reload drive=%s tone=%s\n", p.apvts.getParameter ("drive")->getCurrentValueAsText().toRawUTF8(), p.apvts.getParameter ("tone")->getCurrentValueAsText().toRawUTF8());
+        const bool del = p.deleteUserPreset (before);
+        fprintf (stderr, "  delete=%d programs=%d current=%d\n", del, p.getNumPrograms(), p.getCurrentProgram());
+    }
     // conteggio colpi su kick lunghi e saturati (8 colpi a 150 BPM)
     {
         FoldProcessor q; q.prepareToPlay (sr, B); juce::AudioBuffer<float> b2 (2, B); double ph2 = 0; const int per = (int) (sr * 0.4);

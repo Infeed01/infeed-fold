@@ -80,6 +80,20 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 #artpanel .frame{position:absolute;inset:0;border-radius:14px;padding:10px;background:linear-gradient(145deg,#3a3d42,#17181a);box-shadow:0 8px 20px #000,inset 0 1px 0 #555}
 #artpanel canvas{width:220px;height:524px;border-radius:8px;display:block;background:#000}
 #artpanel .lab{position:absolute;left:14px;bottom:8px;font:11px "Share Tech Mono";color:#8a4a40;letter-spacing:.05em}
+.lcd .pbtn{all:unset;cursor:pointer;font:600 11px Oswald;letter-spacing:.06em;color:#ffb39f;border:1px solid #5a1a12;border-radius:4px;padding:1px 6px;text-shadow:none}
+.lcd .pbtn:hover{background:#3a0d0a}
+.knob .v{cursor:text}
+.knob input.vin{width:78px;font:13px "Share Tech Mono";color:#fff;background:#120605;border:1px solid #ff4a2a;border-radius:3px;text-align:center;outline:none;padding:0 2px;margin-top:1px}
+#dlg{position:absolute;inset:0;z-index:40;display:none;place-items:center;background:rgba(0,0,0,.55)}
+#dlg.on{display:grid}
+#dlg .box{width:420px;padding:20px 22px;border-radius:12px;background:linear-gradient(160deg,#2b2e32,#1a1b1e);box-shadow:0 10px 30px #000,inset 0 1px 0 #44474d,inset 0 0 0 1px #0c0c0d}
+#dlg h4{margin:0 0 12px;font:900 20px "Big Shoulders Stencil Display",Impact;letter-spacing:.08em;color:#cfc6b4;text-transform:uppercase}
+#dlg input{width:100%;font:16px "Share Tech Mono";color:#ff8a6a;background:#120605;border:1px solid #000;border-radius:5px;padding:8px 10px;outline:none;box-shadow:inset 0 0 12px rgba(255,40,20,.25)}
+#dlg p{margin:8px 0 0;font:11px "Share Tech Mono";color:#8d8a83}
+#dlg .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+#dlg .row button{all:unset;cursor:pointer;font:600 12px Oswald;letter-spacing:.06em;text-transform:uppercase;color:#d8d2c4;padding:6px 14px;border-radius:6px;background:linear-gradient(#3a3d42,#232528);border:1px solid #0c0c0d}
+#dlg .row button.go{color:#fff;background:linear-gradient(#5a1510,#3a0d0a)}
+#perf{font:11px "Share Tech Mono";color:#6c6a65;align-self:flex-end;margin-bottom:14px;white-space:nowrap}
 #loading{position:absolute;inset:0;display:grid;place-items:center;font:14px "Share Tech Mono";color:#7a3a30;z-index:30;background:#121314}
 </style>
 </head>
@@ -92,7 +106,8 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
     <div class="title">FORGE <b>KICK</b></div><div class="ver" id="ver">v3.4</div>
     <div class="tabs"><div class="tab on">Distortion</div><div class="tab">Rumble Generator</div><div class="tab">Curve</div><div class="tab">Modulation</div></div>
     <div class="grow"></div>
-    <div class="lcd" id="presetLcd"><button id="pPrev" aria-label="Previous preset">◀</button><span id="pName">INIT</span><button id="pNext" aria-label="Next preset">▶</button></div>
+    <div id="perf" title="Test only: plugin audio load and graphics time per frame"></div>
+    <div class="lcd" id="presetLcd"><button id="pPrev" aria-label="Previous preset">◀</button><span id="pName">INIT</span><button id="pNext" aria-label="Next preset">▶</button><button class="pbtn" id="pSave" title="Save current settings as your preset">SAVE</button><button class="pbtn" id="pDel" title="Delete this preset of yours">DEL</button></div>
     <div class="bypass" id="byp" title="Click: lift the cover · click again: bypass"><div class="base"><div class="btn">BYPASS</div></div><div class="cover"></div></div>
   </div>
   <div class="hazard"></div>
@@ -106,6 +121,7 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
   <img class="inlogo" src="logo.webp" alt="INFEED">
 </div>
 <canvas id="fx"></canvas>
+<div id="dlg"><div class="box"><h4 id="dlgT">Save preset</h4><input id="dlgIn" maxlength="60" spellcheck="false"><p id="dlgP"></p><div class="row"><button id="dlgNo">Cancel</button><button class="go" id="dlgOk">Save</button></div></div></div>
 <div id="loading">FORGE KICK · warming up…</div>
 </div>
 
@@ -169,6 +185,10 @@ function knob(parent,id,x,y){const p=PR[id];if(!p)return;const k=document.create
  let wheelT=0;
  c.addEventListener("wheel",e=>{e.preventDefault();if(!wheelT)send({t:"begin",id});clearTimeout(wheelT);wheelT=setTimeout(()=>{send({t:"end",id});wheelT=0},300);
   setN(id,PR[id].n-e.deltaY/(e.shiftKey?3000:800));o.glow=1;drawKnob(o)},{passive:false});
+ vEl.title="Click to type a value";
+ vEl.addEventListener("click",()=>{if(vEl.querySelector("input"))return;const inp=document.createElement("input");inp.className="vin";inp.value=PR[id].text;vEl.textContent="";vEl.appendChild(inp);inp.focus();inp.select();
+  let done=false;const close=ok=>{if(done)return;done=true;if(ok&&inp.value.trim())send({t:"setText",id,text:inp.value});inp.remove();vEl.textContent=PR[id].text};
+  inp.addEventListener("keydown",e=>{e.stopPropagation();if(e.key==="Enter")close(true);else if(e.key==="Escape")close(false)});inp.addEventListener("blur",()=>close(true))});
  ups.push(ch=>{if(ch===id||ch==="*")drawKnob(o)});
  drawKnob(o);return o}
 function drawKnob(o){const g=o.c.getContext("2d"),W=168,cx=84,cy=84,p=PR[o.id];g.clearRect(0,0,W,W);
@@ -181,7 +201,7 @@ function drawKnob(o){const g=o.c.getContext("2d"),W=168,cx=84,cy=84,p=PR[o.id];g
  if(Math.abs(ang-from)>0.01){g.beginPath();g.arc(cx,cy,R,Math.min(from,ang),Math.max(from,ang));g.stroke()}g.restore();
  const sg=g.createRadialGradient(cx+4,cy+10,20,cx+4,cy+10,70);sg.addColorStop(0,"rgba(0,0,0,.55)");sg.addColorStop(1,"rgba(0,0,0,0)");g.fillStyle=sg;g.beginPath();g.arc(cx+4,cy+10,70,0,7);g.fill();
  if(KS.complete&&KS.naturalWidth){const f=Math.round(n*(FR-1)),sx=(f%FC)*FS,sy=Math.floor(f/FC)*FS;g.drawImage(KS,sx,sy,FS,FS,cx-68,cy-68,136,136)}
- o.vEl.textContent=p.text}
+ if(!o.vEl.querySelector("input"))o.vEl.textContent=p.text}
 const CH=id=>PR[id]?PR[id].choices.map(s=>s.toUpperCase()):[];
 function lcdSel(parent,x,y,w,id,label,list){const d=document.createElement("div");d.className="sel";d.style.left=x+"px";d.style.top=y+"px";
  d.innerHTML=(label?`<div class="lcdl" style="top:-13px;left:2px">${label}</div>`:"")+`<div class="lcd" style="min-width:${w}px"><button aria-label="Previous">◀</button><span></span><button aria-label="Next">▶</button></div>`;parent.appendChild(d);
@@ -207,14 +227,14 @@ function addSwitch(parent,x,y,id,label){const d=document.createElement("div");d.
  d.innerHTML=`<canvas width="68" height="88"></canvas><div class="small">${label}</div>`;parent.appendChild(d);toggle(d,id)}
 
 // ================= costruzione dell'interfaccia (dopo "init") =================
-let PRESETS=[],program=0,irName="",cNodes=[{x:0,y:0,t:0},{x:1,y:0,t:0}],lastLocalCurve=0;
+let PRESETS=[],NFACT=0,program=0,irName="",cNodes=[{x:0,y:0,t:0},{x:1,y:0,t:0}],lastLocalCurve=0;
 let rumbleScr,keysScr,curveScr,envScr,lfoScr,irBtn,DESTS=[];
 const UI={cSnap:true,cPencil:false,cGrid:1,shape:0};
 const NOTES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"],CIV=[[0],[0,7],[0,12],[0,3,7],[0,4,7]];
 const SHAPES=["FLAT","RISE (DIRTY TAIL)","FALL (DIRTY HIT)","BODY","PUNCH + TAIL","BOUNCE","STEPS","FINAL BLAST"];
 function build(d){
  for(const p of d.params)PR[p.id]=p;
- PRESETS=d.presets.map(s=>s.toUpperCase());program=d.program;irName=d.ir||"";
+ setPresets(d.presets,d.nFactory);program=d.program;irName=d.ir||"";
  if(d.curve)cNodes=d.curve.map(a=>({x:a[0],y:a[1],t:a[2]}));
  if(d.version)document.getElementById("ver").textContent="v"+d.version;
  DESTS=CH("curveDest");
@@ -280,16 +300,29 @@ function build(d){
  const bypUpd=()=>{byp.classList.toggle("on",ON("bypass"));if(ON("bypass"))byp.classList.add("open")};
  byp.addEventListener("click",()=>{if(!byp.classList.contains("open")){byp.classList.add("open");return}const b=!ON("bypass");setBool("bypass",b);if(!b)setTimeout(()=>byp.classList.remove("open"),400)});
  ups.push(ch=>{if(ch==="bypass"||ch==="*")bypUpd()});bypUpd();
- const pN=document.getElementById("pName");const pUpd=()=>{pN.textContent=PRESETS[program]||""};
+ const pN=document.getElementById("pName"),pDel=document.getElementById("pDel");
+ const pUpd=()=>{pN.textContent=PRESETS[program]||"";pDel.style.display=program>=NFACT?"":"none"};
+ document.getElementById("pSave").onclick=()=>{const cur=program>=NFACT?RAWP[program]:"";
+  ask("Save preset","Your presets are saved in Music › INFEED › FORGE KICK › Presets. Same name = overwrite.",cur,"Save",name=>{if(name.trim())send({t:"savePreset",name:name.trim()})},true)};
+ pDel.onclick=()=>{if(program<NFACT)return;const i=program;ask("Delete preset","Delete “"+RAWP[i]+"”? It goes to the Trash.",null,"Delete",()=>send({t:"deletePreset",i}),false)};
  document.getElementById("pPrev").onclick=()=>{program=(program+PRESETS.length-1)%PRESETS.length;pUpd();send({t:"program",i:program})};
  document.getElementById("pNext").onclick=()=>{program=(program+1)%PRESETS.length;pUpd();send({t:"program",i:program})};
  ups.push(ch=>{if(ch==="program"||ch==="*")pUpd()});pUpd();
  // --- tab
- document.querySelectorAll(".tab").forEach((t,i)=>t.addEventListener("click",()=>{curPage=i;document.querySelectorAll(".tab").forEach((x,j)=>x.classList.toggle("on",j===i));pages.forEach((p,j)=>p.classList.toggle("on",j===i));artFade=0}));
+ const showPage=(i,tell)=>{curPage=i;document.querySelectorAll(".tab").forEach((x,j)=>x.classList.toggle("on",j===i));pages.forEach((p,j)=>p.classList.toggle("on",j===i));artFade=0;if(tell)send({t:"page",i})};
+ document.querySelectorAll(".tab").forEach((t,i)=>t.addEventListener("click",()=>showPage(i,true)));
+ showPage(Math.max(0,Math.min(3,d.page|0)),false);
  document.getElementById("loading").remove();
  built=true;
 }
-let built=false;
+let built=false,RAWP=[];
+function setPresets(list,nf){RAWP=list;NFACT=nf||list.length;PRESETS=list.map((s,i)=>(i>=NFACT?"★ ":"")+s.toUpperCase())}
+function ask(title,info,value,okText,fn,withInput){const dlg=document.getElementById("dlg"),inp=document.getElementById("dlgIn");
+ document.getElementById("dlgT").textContent=title;document.getElementById("dlgP").textContent=info;document.getElementById("dlgOk").textContent=okText;
+ inp.style.display=withInput?"":"none";inp.value=value||"";dlg.classList.add("on");if(withInput){inp.focus();inp.select()}
+ const close=ok=>{dlg.classList.remove("on");document.getElementById("dlgOk").onclick=document.getElementById("dlgNo").onclick=null;inp.onkeydown=null;if(ok)fn(inp.value)};
+ document.getElementById("dlgOk").onclick=()=>close(true);document.getElementById("dlgNo").onclick=()=>close(false);
+ inp.onkeydown=e=>{e.stopPropagation();if(e.key==="Enter")close(true);else if(e.key==="Escape")close(false)}}
 
 // ================= editor curva (stile LFO) =================
 function shapeNodes(i){return [[{x:0,y:0,t:0},{x:1,y:0,t:0}],[{x:0,y:-.6,t:.4},{x:1,y:.8,t:0}],[{x:0,y:.8,t:-.4},{x:1,y:-.4,t:0}],
@@ -494,14 +527,18 @@ function onTick(d){
   if(lastHits<0)lastHits=M.h;
   else if(M.h!==lastHits){lastHits=M.h;if(!ON("bypass")){hitE=1;const drv=V("drive")/48;shake=Math.min(1,.25+drv*.9);if(!reduce)burst(Math.round(8+drv*40))}}}
  if(d.sc){scope=d.sc.map(v=>v/1000);scopeRate=d.sr||3000}
- if(d.pr!==undefined){program=d.pr;refresh("program")}
+ if(d.presets)setPresets(d.presets,d.nFactory);
+ if(d.pr!==undefined||d.presets){if(d.pr!==undefined)program=d.pr;refresh("program")}
  if(d.cv&&!cBusy&&performance.now()-lastLocalCurve>400)cNodes=d.cv.map(a=>({x:a[0],y:a[1],t:a[2]}));
  if(d.ir!==undefined){irName=d.ir;if(irBtn)irBtn.textContent=irName||"Load IR..."}}
 
 // ================= ciclo principale =================
 const sh_=document.getElementById("shake"),ledHit=document.getElementById("ledHit"),ledGate=document.getElementById("ledGate"),ledClip=document.getElementById("ledClip");
 let lastFrame=performance.now();
-function frame(){requestAnimationFrame(frame);if(!built)return;
+const SHOW_PERF=true;let gfxMs=0,perfT=0;
+function frame(){requestAnimationFrame(frame);if(!built)return;const f0=performance.now();frameBody();const ms=performance.now()-f0;gfxMs=gfxMs*0.95+ms*0.05;
+ if(SHOW_PERF&&f0-perfT>500){perfT=f0;document.getElementById("perf").textContent="DSP "+((M.cpu||0)*100).toFixed(1)+"% · GFX "+gfxMs.toFixed(1)+" ms"}}
+function frameBody(){
  const nowMs=performance.now(),now=nowMs/1000,dt=Math.min(.1,(nowMs-lastFrame)/1000);lastFrame=nowMs;const k60=dt*60;
  const tk=sinceBase+(now-tickT);
  hitE*=Math.pow(.88,k60);shake*=Math.pow(.82,k60);
