@@ -47,6 +47,18 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 .crt canvas{width:272px;height:272px;border-radius:18px;display:block;background:#080404;box-shadow:inset 0 0 30px #000}
 .crt .tag{position:absolute;left:24px;bottom:-1px;font:11px "Share Tech Mono";color:#7a3a30}
 #meter{display:block;width:300px;height:150px;margin-top:6px}
+#tip{position:absolute;left:18px;right:18px;bottom:44px;z-index:5;padding:10px 12px 11px;border-radius:8px;pointer-events:none;
+ background:rgba(14,6,5,.5);-webkit-backdrop-filter:blur(7px) saturate(1.2);backdrop-filter:blur(7px) saturate(1.2);
+ border:1px solid rgba(255,90,60,.35);box-shadow:0 6px 18px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06);
+ font:12.5px/1.4 "Share Tech Mono",monospace;color:#f6e2da;text-shadow:0 1px 2px #000;
+ opacity:0;transform:translateY(6px);transition:opacity .16s,transform .16s}
+#tip.on{opacity:1;transform:none}
+#tip b{display:block;font:600 12px Oswald;letter-spacing:.07em;text-transform:uppercase;color:#ff6a4a;margin-bottom:3px}
+.pgauge{position:absolute;left:-4px;top:346px;width:46px;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:help}
+.pgauge.r{left:auto;right:-6px;width:54px}
+.pgauge canvas{width:22px;height:118px;display:block}
+.pgauge .small{font-size:9px;letter-spacing:.04em;white-space:nowrap}
+.pgauge b{font:11px "Share Tech Mono",monospace;color:#ff8a6a;font-weight:400}
 .mtabs{display:flex;gap:6px;align-items:center;margin-top:14px}
 .mtabs button{all:unset;cursor:pointer;font:600 11px Oswald;letter-spacing:.05em;text-transform:uppercase;color:#9a958a;padding:3px 8px;border-radius:4px;background:#222428;border:1px solid #0c0c0d}
 .mtabs button.on{color:#fff;background:#4a120d;border-color:#7a2218}
@@ -152,6 +164,8 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
     <div class="crt"><canvas id="crt" width="544" height="544"></canvas><div class="tag">FOLD-SCOPE 01</div></div>
     <div class="mtabs"><span class="small">Meter</span><button data-m="1" class="on">LED</button><button data-m="2">Nixie</button></div>
     <canvas id="meter" width="600" height="300"></canvas>
+    <div class="pgauge" id="pgLR" title="Stereo phase of the low end (below 150 Hz). +1 = solid mono sub, 0 = wide, below 0 = the sub cancels when the club plays it in mono."><span class="small">L·R</span><canvas width="64" height="236"></canvas><b>--</b></div>
+    <div class="pgauge r" id="pgIO" title="Phase of the low end after the plugin compared with the original (below 150 Hz). +1 = same phase as the input, below 0 = the plugin has turned the low end against the original."><span class="small">PRE·POST</span><canvas width="64" height="236"></canvas><b>--</b></div>
     <div class="leds"><div class="led"><i id="ledHit"></i><span class="small">Hit</span></div><div class="led"><i id="ledGate" class="g"></i><span class="small">Gate</span></div><div class="led"><i id="ledClip"></i><span class="small">Clip</span></div></div>
   </div>
   <div id="plates"></div>
@@ -207,7 +221,7 @@ const LABEL={drive:"Drive",charA:"Character",bias:"Bias",driveB:"Drive",charB:"C
  focusGain:"Focus dB",gate:"Gate",pitchSemi:"Pitch",pitchGlide:"Glide",pitchMix:"Mix",sub:"Sub keep",subGain:"Sub level",highGain:"High level",tone:"Tone",mix:"Mix",out:"Output",
  rumbleLevel:"Level",rumbleSize:"Size",rumblePre:"Pre-delay",rumbleDrive:"Drive",rumbleTone:"Tone",rumbleDuck:"Depth",
  rumbleChar:"Character",
- resoAmount:"Amount",resoDecay:"Decay",resoDamp:"Damp",curveDepth:"Depth",curveLen:"Length",envAtt:"Attack",envHold:"Hold",envDec:"Decay",envSus:"Sustain",
+ resoAmount:"Amount",resoDecay:"Decay",resoDamp:"Damp",resoInharm:"Inharmonic",resoStrike:"Strike",resoClean:"Clean",curveDepth:"Depth",curveLen:"Length",envAtt:"Attack",envHold:"Hold",envDec:"Decay",envSus:"Sustain",
  envDepth:"Depth",lfoRate:"Rate",lfoPhase:"Phase",lfoDepth:"Depth"};
 const BI=new Set(["bias","transient","tail","focusGain","out","curveDepth","envDepth","lfoDepth","pitchSemi"]);
 const pages=[],knobs=[];let curPage=0;
@@ -215,7 +229,7 @@ function plate(x,y,w,h,title,pg){const d=document.createElement("div");d.classNa
  d.innerHTML=`<h3>${title}</h3><i class="rv" style="left:8px"></i><i class="rv" style="right:8px"></i>`;pages[pg].appendChild(d);return d}
 const KS=new Image();KS.src="knob.webp";KS.onload=()=>knobs.forEach(drawKnob);
 const FR=128,FC=16,FS=192;
-function knob(parent,id,x,y){const p=PR[id];if(!p)return;const k=document.createElement("div");k.className="knob";k.style.left=x+"px";k.style.top=y+"px";
+function knob(parent,id,x,y){const p=PR[id];if(!p)return;const k=document.createElement("div");k.className="knob";k.dataset.pid=id;k.style.left=x+"px";k.style.top=y+"px";
  k.innerHTML=`<div class="small">${LABEL[id]||p.name}</div><canvas width="168" height="168" aria-label="${LABEL[id]||p.name}"></canvas><div class="v"></div>`;parent.appendChild(k);
  const c=k.querySelector("canvas"),vEl=k.querySelector(".v");const o={id,c,vEl,glow:0,lab:k.querySelector(".small")};knobs.push(o);
  k.addEventListener("pointerenter",()=>setKb(id,k));
@@ -271,13 +285,13 @@ function openDD(anchor,list,cur,pick){
 // controllo sotto il mouse: le frecce della tastiera lo spostano di un passo
 let kbT=null;
 function setKb(id,el){if(kbT&&kbT.el&&kbT.el!==el)kbT.el.classList.remove("kb");kbT={id,el};if(el)el.classList.add("kb")}
-function lcdSel(parent,x,y,w,id,label,list){const d=document.createElement("div");d.className="sel";d.style.left=x+"px";d.style.top=y+"px";
+function lcdSel(parent,x,y,w,id,label,list){const d=document.createElement("div");d.className="sel";d.dataset.pid=id;d.style.left=x+"px";d.style.top=y+"px";
  d.innerHTML=(label?`<div class="lcdl" style="top:-13px;left:2px">${label}</div>`:"")+`<div class="lcd" style="min-width:${w}px"><button aria-label="Previous">◀</button><span></span><button aria-label="Next">▶</button></div>`;parent.appendChild(d);
  const sp=d.querySelector("span"),[pv,nx]=d.querySelectorAll("button");list=list||CH(id);
  const upd=()=>{sp.textContent=list[IX(id)]||""};
  pv.onclick=()=>setIdx(id,IX(id)-1);nx.onclick=()=>setIdx(id,IX(id)+1);
  const lcd=d.querySelector(".lcd");lcd.addEventListener("pointerenter",()=>setKb(id,null));
- if(list.length>2){sp.classList.add("dd");sp.title="Click to open the list";sp.onclick=()=>openDD(lcd,list,IX(id),i=>setIdx(id,i))}
+ if(list.length>2){sp.classList.add("dd");sp.onclick=()=>openDD(lcd,list,IX(id),i=>setIdx(id,i))}
  ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return d}
 function mbtn(parent,x,y,text,fn){const b=document.createElement("button");b.className="mbtn";b.textContent=text;Object.assign(b.style,{left:x+"px",top:y+"px"});b.onclick=()=>fn(b);parent.appendChild(b);return b}
 function tbtn(parent,x,y,text,id){const b=mbtn(parent,x,y,text,()=>setBool(id,!ON(id)));const upd=()=>b.classList.toggle("on",ON(id));ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return b}
@@ -293,9 +307,9 @@ function toggle(el,id){const c=el.querySelector("canvas");const draw=()=>{const 
   g.fillStyle=lg;g.fillRect(-5,-30,10,30);g.beginPath();g.arc(0,-30,7,0,7);g.fill();g.restore();
   g.fillStyle=on?"#ff3a24":"#3a0f0c";if(on){g.shadowColor="#ff3a24";g.shadowBlur=10}g.beginPath();g.arc(34,78,5,0,7);g.fill();g.shadowBlur=0};
  el.addEventListener("click",()=>setBool(id,!ON(id)));ups.push(ch=>{if(ch===id||ch==="*")draw()});draw()}
-function pill(parent,id,label){const b=document.createElement("button");b.className="pill";b.innerHTML=`<i></i><span></span>`;b.lastChild.textContent=label;
+function pill(parent,id,label){const b=document.createElement("button");b.className="pill";b.dataset.pid=id;b.innerHTML=`<i></i><span></span>`;b.lastChild.textContent=label;
  b.onclick=()=>setBool(id,!ON(id));parent.appendChild(b);const upd=()=>b.classList.toggle("on",ON(id));ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return b}
-function addSwitch(parent,x,y,id,label){const d=document.createElement("div");d.className="sw";Object.assign(d.style,{position:"absolute",left:x+"px",top:y+"px"});
+function addSwitch(parent,x,y,id,label){const d=document.createElement("div");d.className="sw";d.dataset.pid=id;Object.assign(d.style,{position:"absolute",left:x+"px",top:y+"px"});
  d.innerHTML=`<canvas width="68" height="88"></canvas><div class="small">${label}</div>`;parent.appendChild(d);toggle(d,id)}
 
 // ================= costruzione dell'interfaccia (dopo "init") =================
@@ -366,8 +380,8 @@ function build(d){
   time:x=>{const L=[1,2,4][IX("rumbleDrawLen")];return (x*L).toFixed(2)+" beat"},xDiv:()=>[1,2,4][IX("rumbleDrawLen")]*4});
  // --- RESONANCE (pagina propria)
  const RE=plate(336,86,866,572,"Key resonance",2);
- {const br=bar(RE,RBL);inBar(lcdSel(br,0,0,40,"resoKey","Key"));inBar(lcdSel(br,0,0,40,"resoOct","Octave"));inBar(lcdSel(br,0,0,130,"resoChord","Chord"));pill(br,"resoOn","On")}
- kRow(RE,["resoAmount","resoDecay","resoDamp"],70,866/2-200,866/2+200);
+ {const br=bar(RE,RBL);inBar(lcdSel(br,0,0,74,"resoMaterial","Material"));inBar(lcdSel(br,0,0,40,"resoKey","Key"));inBar(lcdSel(br,0,0,40,"resoOct","Octave"));inBar(lcdSel(br,0,0,130,"resoChord","Chord"));pill(br,"resoOn","On")}
+ kRow(RE,["resoAmount","resoDecay","resoDamp","resoInharm","resoStrike","resoClean"],70,0,866);
  keysScr=screen(RE,20,216,826,336);
  // --- CURVE
  const CV=plate(336,86,866,572,"Drive on hit",3);
@@ -709,6 +723,112 @@ function nixie(m,x,y){const g=mg;const d=Math.max(-60,Math.min(6,toDb(m.pk))),tx
   g.save();g.font="56px 'Share Tech Mono'";g.textAlign="center";g.fillStyle="#ffb070";g.shadowColor="#ff6a1a";g.shadowBlur=18;g.fillText(txt[i],tx+20,y+64);g.shadowBlur=6;g.fillStyle="#ffe2c0";g.fillText(txt[i],tx+20,y+64);g.restore()}
  g.fillStyle="#8d8a83";g.font="600 16px Oswald";g.textAlign="left";g.fillText(m.lab+"  dB",x,y+110);
  const f=Math.max(0,Math.min(1,(toDb(m.v)+48)/54));g.fillStyle="#2a0c09";g.fillRect(x,y+120,134,6);g.fillStyle="#ff4a25";g.shadowColor="#ff4a25";g.shadowBlur=8;g.fillRect(x,y+120,134*f,6);g.shadowBlur=0}
+
+// ---------- spiegazione breve del controllo sotto il mouse ----------
+const HELP={
+ drive:"How hard the kick hits stage A. More drive = more distortion and harmonics.",
+ shape:"The distortion model of stage A. Click the name to see the whole list.",
+ charA:"Changes the colour of the chosen model (fold depth, edge, grit...).",
+ bias:"Makes the distortion asymmetric: adds even harmonics and a fatter, dirtier tone.",
+ stageB:"Turns on a second distortion stage after stage A.",
+ shapeB:"The distortion model of stage B.",
+ driveB:"How hard the signal hits stage B.",
+ charB:"Changes the colour of the stage B model.",
+ swapStages:"Runs stage B before stage A.",
+ transient:"Boosts (+) or softens (-) the attack of the kick before the distortion.",
+ tail:"Drives the tail harder (+) or cleaner (-) than the attack.",
+ focusType:"Filter before the distortion: Peak boosts/cuts a band, Low cut, High cut or Band only.",
+ focusFreq:"Frequency of the filter before the distortion: the distortion bites more there.",
+ focusGain:"Amount of the pre-distortion filter (boost/cut, or resonance for the cut filters).",
+ pitchOn:"Turns Punch Pitch on: changes the pitch of the punch, not of the sub.",
+ pitchMode:"Re-pitch: speeds up/slows down the punch (natural). Freq shift: moves all frequencies by the same amount (metallic, no latency).",
+ pitchPos:"Pitch the punch before the distortion or after it.",
+ pitchSemi:"How many semitones the punch moves (±12). Arrow keys: 1 semitone.",
+ pitchGlide:"The pitch slides back to the original over this time. Off = fixed shift.",
+ pitchMix:"Blend between the original punch and the pitched one.",
+ sub:"Below this frequency the kick stays clean: the sub is not distorted.",
+ subGain:"Volume of the clean sub.",
+ highGain:"Volume of the distorted part above the Sub Keep frequency.",
+ subMono:"Makes the clean sub mono (safer in the club).",
+ tone:"Low-pass filter after the distortion: lower = darker, less fizz.",
+ gate:"Cuts the tail of the distortion below this level (noise and hiss between kicks).",
+ mix:"Blend between the dry kick and the processed one.",
+ out:"Final volume. Arrow keys: 1 dB.",
+ clipMode:"Last safety clipper on the output: Off, Soft (rounded) or Hard.",
+ os:"Oversampling: higher = cleaner distortion with less aliasing, more CPU.",
+ bypass:"Bypass the whole plugin (lift the cover, then click).",
+ rumbleOn:"Turns the rumble generator on: a reverb tail of the kick, saturated and low-passed.",
+ rumbleType:"The reverb engine: Room, Hall, Metal (fixed pitch on the Key), Drop (falls in pitch), Gated, Reverse, or your own IR.",
+ rumbleSat:"Pre-verb: the kick is saturated before the reverb (each model keeps its character). Post-verb: the tail itself is saturated.",
+ rumbleLevel:"Volume of the rumble.",
+ rumbleSize:"Length of the tail (room size, reverb time, ring time).",
+ rumbleChar:"The colour of the chosen model: boom for Room, movement for Hall, brightness for Metal, how far Drop falls...",
+ rumblePre:"Delay before the rumble starts after the kick.",
+ rumbleDrive:"How hard the rumble is saturated.",
+ rumbleTone:"Low-pass on the rumble: keeps it in the low end.",
+ rumbleDuck:"How much the drawn curve shapes the rumble volume. 100% = exactly the curve.",
+ rumbleDrawLen:"Length of the drawn curve, starting from each kick.",
+ rumbleInv:"Flips the rumble polarity. Use it when the phase meter is red.",
+ resoOn:"Adds resonances tuned to a key on the distorted part.",
+ resoKey:"Key of the resonances (also tunes the Metal reverb and Metal Lock).",
+ resoOct:"Octave of the resonances.",
+ resoChord:"Which notes resonate: root, fifth, octave or a chord.",
+ resoAmount:"How loud the tuned resonances are.",
+ resoDecay:"How long the resonances ring.",
+ resoDamp:"Darkens the resonances: the high partials die sooner.",
+ resoMaterial:"What resonates: String (musical), Plate, Tube, Bell, Spring or Tank (metal). Always tuned to the Key.",
+ resoInharm:"Pushes the partials out of tune: from musical to clangy, industrial metal.",
+ resoStrike:"What hits the metal: left = the body of the kick (it sings), centre = everything, right = only the click of the attack (dry clang).",
+ resoClean:"Keeps the metal out of the low end: cuts the lows of the resonance and ducks it while the sub plays.",
+ curveOn:"Turns the drawn curve on: it moves a parameter on every kick.",
+ curveLen:"Length of the curve in milliseconds (when not synced).",
+ curveSync:"Length of the curve synced to the tempo, or free in ms.",
+ curveDest:"Which parameter the curve moves.",
+ curveDepth:"How much the curve moves its target (negative = opposite direction).",
+ envOn:"Turns the envelope on: it follows each kick (attack, hold, decay, sustain).",
+ envDest:"Which parameter the envelope moves.",
+ envDepth:"How much the envelope moves its target (negative = opposite direction).",
+ envAtt:"How fast the envelope rises after the kick.",
+ envHold:"How long it stays at the top.",
+ envDec:"How fast it falls to the sustain level.",
+ envSus:"Level it stays at until the next kick.",
+ lfoOn:"Turns the LFO on: a repeating movement.",
+ lfoDest:"Which parameter the LFO moves.",
+ lfoDepth:"How much the LFO moves its target.",
+ lfoShape:"Shape of the movement.",
+ lfoSync:"Speed synced to the tempo, or free in Hz.",
+ lfoRate:"Speed in Hz (when Sync is on Hz).",
+ lfoPhase:"Starting point of the movement.",
+ lfoRetrig:"Restarts the LFO on every kick."};
+let tipT=0,tipEl=null;
+function tipText(el){const pid=el.dataset.pid;if(pid&&HELP[pid]){const p=PR[pid];return[(LABEL[pid]||(p&&p.name)||pid),HELP[pid]]}
+ if(el.dataset.help)return["",el.dataset.help];return null}
+function showTip(el){const t=tipText(el);if(!t)return;let tip=document.getElementById("tip");
+ if(!tip){tip=document.createElement("div");tip.id="tip";document.getElementById("artpanel").appendChild(tip)}
+ tip.innerHTML="";if(t[0]){const b=document.createElement("b");b.textContent=t[0];tip.appendChild(b)}tip.appendChild(document.createTextNode(t[1]));
+ tip.classList.add("on")}
+function hideTip(){clearTimeout(tipT);tipEl=null;const tip=document.getElementById("tip");if(tip)tip.classList.remove("on")}
+document.addEventListener("pointerover",e=>{
+ // i title nativi diventano spiegazioni nostre (niente doppio tooltip)
+ const tt=e.target.closest&&e.target.closest("[title]");if(tt){tt.dataset.help=tt.title;tt.removeAttribute("title")}
+ const el=e.target.closest&&e.target.closest("[data-pid],[data-help]");if(el===tipEl)return;if(dragId)return;hideTip();
+ if(!el||(el.dataset.pid&&!HELP[el.dataset.pid]&&!el.dataset.help))return;tipEl=el;tipT=setTimeout(()=>{if(tipEl===el)showTip(el)},200)});
+document.addEventListener("pointerleave",hideTip);
+
+// ---------- misuratori di fase (colonna sinistra): barra verticale -1..+1 ----------
+const PG=[["pgLR","plr"],["pgIO","pio"]].map(([id,k])=>{const el=document.getElementById(id);return{k,c:el.querySelector("canvas"),t:el.querySelector("b"),v:0,on:false}});
+function drawPhaseGauges(){for(const q of PG){const raw=M[q.k];const ok=raw!==undefined&&raw<=1.5;
+  if(ok){q.v+= (raw-q.v)*0.25}q.on=ok;
+  const g=q.c.getContext("2d"),W=64,H=236,x0=18,w=28,t=8,b=H-8,mid=(t+b)/2;g.clearRect(0,0,W,H);
+  g.fillStyle="#120707";g.fillRect(x0,t,w,b-t);g.strokeStyle="#3a1712";g.lineWidth=2;g.strokeRect(x0,t,w,b-t);
+  // zone: verde in alto (in fase), giallo al centro, rosso in basso (controfase)
+  const grd=g.createLinearGradient(0,t,0,b);grd.addColorStop(0,"rgba(61,255,106,.22)");grd.addColorStop(.45,"rgba(255,200,60,.14)");grd.addColorStop(.55,"rgba(255,200,60,.10)");grd.addColorStop(1,"rgba(255,50,30,.28)");
+  g.fillStyle=grd;g.fillRect(x0+2,t+2,w-4,b-t-4);
+  g.fillStyle="#5a2a22";for(const y of [t,mid,b])g.fillRect(x0-6,y-1,6,2);
+  if(q.on){const y=mid-(b-t)/2*q.v,col=q.v>0.5?"#3dff6a":q.v>0?"#ffc23c":"#ff3a24";
+   g.fillStyle=col;g.shadowColor=col;g.shadowBlur=12;g.fillRect(x0-3,y-3,w+6,6);g.shadowBlur=0;
+   q.t.textContent=(q.v>=0?"+":"")+q.v.toFixed(2);q.t.style.color=col}
+  else q.t.textContent="--",q.t.style.color="#6a3a30"}}
 function drawMeters(){mg.clearRect(0,0,600,300);mg.textAlign="left";
  if(meterStyle===1){ledColumn(vu[0],170,20,70,240);ledColumn(vu[1],360,20,70,240)}
  else{nixie(vu[0],82,60);nixie(vu[1],380,60)}}
@@ -768,7 +888,7 @@ function frameBody(){
  renderCRT(tk,ON("bypass")?0:hitE,heat,now);
  for(const [m,l] of [[vu[0],M.i*1.0],[vu[1],M.o*1.0]]){const f=(l-m.v)*0.08;m.vel=m.vel*0.82+f;m.v=Math.max(0,m.v+m.vel);
   if(l>m.pk){m.pk=l;m.pkT=now}else if(now-m.pkT>0.8)m.pk*=0.94}
- drawMeters();
+ drawMeters();drawPhaseGauges();
  ledHit.classList.toggle("on",hitE>.4);ledGate.classList.toggle("on",V("gate")>-79.9&&M.g>0.5);ledClip.classList.toggle("on",M.o>.98);
  for(const k of knobs){if(k.glow>0.01){k.glow*=.9;drawKnob(k)}}
  drawArt(now);

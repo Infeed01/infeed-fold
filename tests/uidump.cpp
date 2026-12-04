@@ -40,6 +40,49 @@ int main()
             }
             return std::make_pair (o, p.getLatencySamples());
         };
+        if (juce::SystemStats::getEnvironmentVariable ("RESO", "").isNotEmpty())
+        {
+            // livello della risonanza per materiale (contributo = uscita con Reso - uscita senza)
+            auto run = [&] (int mat, bool on, float inh, float strike, float clean)
+            {
+                FoldProcessor p; setParam (p, "drive", 12); setParam (p, "sub", 80);
+                setParam (p, "resoOn", on ? 1.0f : 0.0f); setParam (p, "resoMaterial", (float) mat); setParam (p, "resoAmount", 50);
+                setParam (p, "resoInharm", inh); setParam (p, "resoStrike", strike); setParam (p, "resoClean", clean);
+                p.prepareToPlay (sr, B); std::vector<float> o; juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer mm;
+                for (int s0 = 0; s0 < N; s0 += B)
+                {
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < B; ++i) buf.setSample (c, i, kick[(size_t) (s0 + i)]);
+                    p.processBlock (buf, mm); for (int i = 0; i < B; ++i) o.push_back (buf.getSample (0, i));
+                }
+                return o;
+            };
+            const auto off = run (0, false, 0, 50, 0);
+            auto lvl = [&] (const std::vector<float>& a) { double e = 0; for (size_t i = per * 2; i < a.size(); ++i) e += (a[i] - off[i]) * (a[i] - off[i]); return 10 * std::log10 (e / (a.size() - per * 2) + 1e-15); };
+            for (int m = 0; m < reso::numMaterials; ++m)
+            {
+                const auto a = run (m, true, 0, 50, 0);
+                juce::File ("/tmp/reso_" + juce::String (m) + ".raw").replaceWithData (a.data(), a.size() * 4);
+                fprintf (stderr, "  reso %-7s level %.1f dB | inharm 100: %.1f | strike 0: %.1f, 100: %.1f | clean 100: %.1f\n", reso::materialNames[m], lvl (a),
+                         lvl (run (m, true, 100, 50, 0)), lvl (run (m, true, 0, 0, 0)), lvl (run (m, true, 0, 100, 0)), lvl (run (m, true, 0, 50, 100)));
+            }
+            return 0;
+        }
+        if (juce::SystemStats::getEnvironmentVariable ("PHASE", "").isNotEmpty())
+        {
+            for (int mode = 0; mode < 3; ++mode)
+            {
+                FoldProcessor p; if (mode == 2) { setParam (p, "drive", 24); setParam (p, "sub", 120); }
+                p.prepareToPlay (sr, B);
+                juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer mm;
+                for (int s0 = 0; s0 < N; s0 += B)
+                {
+                    for (int i = 0; i < B; ++i) { const float v = kick[(size_t) (s0 + i)]; buf.setSample (0, i, v); buf.setSample (1, i, mode == 1 ? -v : v); }
+                    p.processBlock (buf, mm);
+                }
+                fprintf (stderr, "  phase meters %s: L/R %.2f, pre/post %.2f\n", mode == 0 ? "default      " : mode == 1 ? "R inverted   " : "drive+sub 120", p.phaseLR.load(), p.phaseIO.load());
+            }
+            return 0;
+        }
         // percorso vero dell'host: il tipo cambia mentre suona, la IR si carica dal thread dei messaggi
         if (juce::SystemStats::getEnvironmentVariable ("LIVE", "").isNotEmpty())
         {

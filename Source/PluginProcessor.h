@@ -54,6 +54,7 @@ public:
     bool deleteUserPreset (int index);
     std::atomic<int> presetListVersion { 0 };
     std::atomic<int> uiPage { 0 };
+    std::atomic<float> phaseLR { 2.0f }, phaseIO { 2.0f };   // fase sulle basse: L/R dell'uscita e ingresso/uscita (2 = silenzio)
     std::atomic<float> rumbleCorr { 2.0f };           // fase kick/rumble sulle basse (-1..+1), 2 = rumble spento                    // pagina aperta nell'interfaccia (salvata col progetto)
     juce::AudioProcessLoadMeasurer loadMeter;          // solo per il test del consumo CPU
 
@@ -133,6 +134,7 @@ private:
     juce::AudioBuffer<float> dryBuf, lowBuf, highBuf;
     std::vector<float> preGain, driveMod, rumbleIn, rumbleOut;
     std::vector<int> hitAge;
+    std::vector<float> resoLow;
     std::vector<float> charMod, biasMod, preGainB;
     std::array<std::vector<float>, mod::NumDest> modBuf;
     mod::Envelope env; mod::Lfo lfo;
@@ -163,6 +165,13 @@ private:
     std::vector<float> pulsePhase;
     std::atomic<int> irTypeLoaded { -1 }; std::atomic<float> irSizeLoaded { -1.0f };
     std::atomic<int> irTypeWanted { 0 };  std::atomic<float> irSizeWanted { 0.7f };
+    void phaseMeterIn (const juce::AudioBuffer<float>& buffer);
+    void phaseMeterOut (const juce::AudioBuffer<float>& buffer);
+    static constexpr int pmRingSize = 1 << 15;
+    std::vector<float> pmRing = std::vector<float> ((size_t) pmRingSize, 0.0f);
+    juce::int64 pmW = 0;
+    float pmA = 0.02f, pmAv = 0.0001f, pmIn1 = 0, pmIn2 = 0, pmL1 = 0, pmL2 = 0, pmR1 = 0, pmR2 = 0;
+    float pmLR = 0, pmLL = 0, pmRR = 0, pmIO = 0, pmII = 0, pmOO = 0;
     int irQueuedType = -1; float irQueuedSize = -1.0f, irQueuedChar = -1.0f;   // ultimo valore messo in coda (thread dei messaggi)
     void handleAsyncUpdate() override;   // arriva dal thread audio: fa solo partire l'attesa
     void timerCallback() override;       // dopo una pausa nei controlli carica la IR

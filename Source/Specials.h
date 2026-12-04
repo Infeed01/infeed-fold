@@ -434,18 +434,46 @@ private:
 };
 
 // ===================== Risonanza in tonalità =====================
-// Filtri a pettine accordati sulle note scelte: la distorsione "canta" nella tonalità della traccia.
+// Il corpo che risuona sulle note scelte (Key, ottava, accordo). Materiali:
+//  String = pettine (corda, armonico; Inharmonicity = corda rigida che si stona)
+//  Plate / Tube / Bell / Spring / Tank = risonatori modali con i rapporti di quel materiale
+// Strike sceglie cosa colpisce il corpo (corpo del kick <-> click d'attacco), Clean tiene la risonanza
+// fuori dalle basse (passa-alto + ducking sul sub).
+namespace reso
+{
+    inline const char* const materialNames[] = { "String", "Plate", "Tube", "Bell", "Spring", "Tank" };
+    constexpr int numMaterials = 6, maxModes = 8;
+    inline float materialRatio (int m, int k)
+    {
+        static const float R[numMaterials][maxModes] = {
+            { 1, 2, 3, 4, 5, 6, 7, 8 },                                              // String (non usato: pettine)
+            { 1.0f, 1.53f, 1.87f, 2.33f, 2.73f, 3.15f, 3.60f, 4.13f },               // Plate: lastra
+            { 1.0f, 2.756f, 5.404f, 8.933f, 13.34f, 18.64f, 24.8f, 31.8f },          // Tube: barra/campana tubolare
+            { 0.5f, 1.0f, 1.183f, 1.506f, 2.0f, 2.514f, 2.662f, 3.011f },            // Bell: campana (hum, prime, terza minore...)
+            { 1.0f, 2.24f, 3.72f, 5.44f, 7.40f, 9.60f, 12.04f, 14.72f },             // Spring: molla (dispersiva)
+            { 1.0f, 1.594f, 2.136f, 2.296f, 2.653f, 2.918f, 3.156f, 3.501f } };     // Tank: cisterna (membrana)
+        return R[juce::jlimit (0, numMaterials - 1, m)][juce::jlimit (0, maxModes - 1, k)];
+    }
+    // guadagno per materiale (misurato: stesso volume della String a parità di Amount)
+    inline float materialGain[numMaterials] = { 1.0f, 0.0237f, 0.0357f, 0.0206f, 0.0348f, 0.0265f };
+}
+
 class KeyResonator
 {
 public:
-    static constexpr int maxVoices = 3, bufLen = 16384;
+    static constexpr int maxVoices = 3, bufLen = 16384, nAp = 4;
 
     void prepare (double sampleRate)
     {
         sr = sampleRate;
-        for (auto& ch : lines) for (auto& v : ch) { v.buf.assign (bufLen, 0.0f); v.w = 0; v.lp = 0.0f; }
+        for (auto& ch : lines) for (auto& v : ch) { v.buf.assign (bufLen, 0.0f); v.w = 0; v.lp = 0.0f; v.ap = {}; }
+        reset();
     }
-    void reset() { for (auto& ch : lines) for (auto& v : ch) { std::fill (v.buf.begin(), v.buf.end(), 0.0f); v.lp = 0.0f; } }
+    void reset()
+    {
+        for (auto& ch : lines) for (auto& v : ch) { std::fill (v.buf.begin(), v.buf.end(), 0.0f); v.lp = 0.0f; v.ap = {}; }
+        modal = {}; strikeLp = {}; strikeLp2 = {}; envF = {}; envS = {}; cleanH = {}; duckEnv = selfLow1 = selfLow2 = 0.0f;
+    }
 
     // note: semitoni MIDI; chord: 0 root, 1 root+5, 2 root+oct, 3 minore, 4 maggiore
     void setNotes (int key, int octave, int chord)
@@ -458,45 +486,163 @@ public:
                 freqs[(size_t) nVoices++] = 440.0f * std::pow (2.0f, (float) (root + iv[chord][k] - 69) / 12.0f);
     }
 
-    void process (float* const* ch, int nch, int n, float amount, float decaySec, float damp)
+    struct Settings { float amount = 0.35f, decaySec = 0.7f, damp = 0.45f; int material = 0; float inharm = 0.0f, strike = 0.5f, clean = 0.0f; };
+
+    // lowMono: la parte sub (per il ducking di Clean), può essere nullptr
+    void process (float* const* ch, int nch, int n, const Settings& s, const float* lowMono)
     {
-        if (nVoices == 0 || amount <= 0.0f) return;
-        const float dampC = 0.05f + 0.9f * damp;           // più alto = più scuro
+        if (nVoices == 0 || s.amount <= 0.0f) return;
+        const int mat = juce::jlimit (0, reso::numMaterials - 1, s.material);
+        if (mat != lastMaterial) { if (lastMaterial >= 0) reset(); lastMaterial = mat; }
+        for (int i = 0; i < n; ++i) inSnap[(size_t) i] = ch[0][i];
         for (int c = 0; c < nch && c < 2; ++c)
         {
-            auto* d = ch[c];
-            for (int v = 0; v < nVoices; ++v)
+            // eccitazione (Strike): 0 = solo il corpo (passa-basso), 0.5 = tutto, 1 = solo il click d'attacco
+            auto& e = excite[(size_t) c];
+            for (int i = 0; i < n; ++i) e[(size_t) i] = strikeSample (c, ch[c][i], s.strike);
+            if (mat == 0) processString (c, e.data(), n, s);
+            else processModal (c, e.data(), n, s, mat);
+        }
+        // Clean: passa-alto sulla risonanza + ducking quando suona il sub
+        const float hpF = 30.0f + 250.0f * s.clean;
+        const float hpA = std::exp (-juce::MathConstants<float>::twoPi * hpF / (float) sr);
+        const float dA = 1.0f - std::exp (-1.0f / (0.002f * (float) sr)), dR = 1.0f - std::exp (-1.0f / (0.08f * (float) sr));
+        for (int i = 0; i < n; ++i)
+        {
+            float duck = 1.0f;
+            if (s.clean > 0.0f)
             {
-                auto& L = lines[(size_t) c][(size_t) v];
-                const float period = (float) sr / freqs[(size_t) v];
-                const float delay = juce::jlimit (2.0f, (float) bufLen - 2.0f, period);
-                const float fb = std::pow (10.0f, -3.0f * period / ((float) sr * juce::jmax (0.02f, decaySec)));
-                const float gain = amount / (float) nVoices;
-                for (int i = 0; i < n; ++i)
+                // senza la parte sub separata, le basse si prendono con un passa-basso a ~120 Hz dell'ingresso
+                float low;
+                if (lowMono != nullptr) low = lowMono[i];
+                else { const float la = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 120.0f / (float) sr);
+                       selfLow1 += la * (inSnap[(size_t) i] - selfLow1); selfLow2 += la * (selfLow1 - selfLow2); low = selfLow2; }
+                const float a = std::abs (low);
+                duckEnv += (a > duckEnv ? dA : dR) * (a - duckEnv);
+                duck = 1.0f / (1.0f + 3.0f * s.clean * duckEnv);
+            }
+            for (int c = 0; c < nch && c < 2; ++c)
+            {
+                float y = acc[(size_t) c][(size_t) i];
+                if (s.clean > 0.0f)
                 {
-                    float rp = (float) L.w - delay; if (rp < 0) rp += (float) bufLen;
-                    const int i0 = (int) rp; const float fr = rp - (float) i0;
-                    const float y = L.buf[(size_t) i0] + fr * (L.buf[(size_t) ((i0 + 1) % bufLen)] - L.buf[(size_t) i0]);
-                    L.lp += (y - L.lp) * (1.0f - dampC);
-                    const float wr = d[i] * 0.25f + fb * L.lp;
-                    L.buf[(size_t) L.w] = std::tanh (wr);
-                    L.w = (L.w + 1) % bufLen;
-                    out (c, i, n) += y * gain;
+                    auto& h = cleanH[(size_t) c];
+                    h[0] = hpA * h[0] + (1.0f - hpA) * y; y -= h[0];          // 2 poli di passa-alto
+                    h[1] = hpA * h[1] + (1.0f - hpA) * y; y -= h[1];
+                    y *= duck;
                 }
+                ch[c][i] += y;
+                acc[(size_t) c][(size_t) i] = 0.0f;
             }
         }
-        for (int c = 0; c < nch && c < 2; ++c)
-            for (int i = 0; i < n; ++i) { ch[c][i] += acc[(size_t) c][(size_t) i]; acc[(size_t) c][(size_t) i] = 0.0f; }
     }
 
-    void ensure (int maxBlock) { for (auto& a : acc) a.assign ((size_t) maxBlock, 0.0f); }
+    void ensure (int maxBlock) { for (auto& a : acc) a.assign ((size_t) maxBlock, 0.0f); for (auto& e : excite) e.assign ((size_t) maxBlock, 0.0f); inSnap.assign ((size_t) maxBlock, 0.0f); }
 
 private:
-    float& out (int c, int i, int) { return acc[(size_t) c][(size_t) i]; }
-    struct Line { std::vector<float> buf; int w = 0; float lp = 0.0f; };
+    float strikeSample (int c, float x, float strike)
+    {
+        if (std::abs (strike - 0.5f) < 1.0e-3f) return x;
+        if (strike < 0.5f)
+        {
+            // corpo: passa-basso da ~150 Hz (Strike 0) fino a tutto (0.5)
+            const float f = 150.0f * std::pow (2.0f, strike * 2.0f * 7.0f);
+            const float a = std::exp (-juce::MathConstants<float>::twoPi * juce::jmin (f, 0.45f * (float) sr) / (float) sr);
+            auto& l = strikeLp[(size_t) c]; l = a * l + (1.0f - a) * x;
+            auto& l2 = strikeLp2[(size_t) c]; l2 = a * l2 + (1.0f - a) * l;
+            return l2 * 1.4f;
+        }
+        // click: toglie il corpo (passa-alto ~250 Hz) e lascia passare solo l'attacco
+        const float q = (strike - 0.5f) * 2.0f;
+        const float a = std::exp (-juce::MathConstants<float>::twoPi * 250.0f / (float) sr);
+        auto& l = strikeLp[(size_t) c]; l = a * l + (1.0f - a) * x;
+        const float hp = x - q * l;
+        const float ax = std::abs (x);
+        auto& f = envF[(size_t) c]; auto& sl = envS[(size_t) c];
+        f += (ax > f ? 0.3f : 0.003f) * (ax - f);
+        sl += (ax > sl ? 0.002f : 0.0005f) * (ax - sl);
+        const float tr = f > 1.0e-6f ? juce::jlimit (0.0f, 1.0f, 3.0f * (f - sl) / f) : 0.0f;
+        return hp * ((1.0f - q) + q * tr) * (1.0f + 1.5f * q);
+    }
+
+    void processString (int c, const float* e, int n, const Settings& s)
+    {
+        const float dampC = 0.05f + 0.9f * s.damp;           // più alto = più scuro
+        // Inharmonicity: passa-tutto nel ciclo = corda rigida, le armoniche alte crescono (suono stonato/metallico)
+        const float apA = -0.75f * s.inharm;
+        for (int v = 0; v < nVoices; ++v)
+        {
+            auto& L = lines[(size_t) c][(size_t) v];
+            const float f0 = freqs[(size_t) v], w0 = juce::MathConstants<float>::twoPi * f0 / (float) sr;
+            float apDelay = 0.0f;
+            if (apA != 0.0f)
+            {
+                // ritardo di fase della catena alla fondamentale: si toglie dal pettine per restare intonati
+                const float num = std::atan2 (-std::sin (w0), apA + std::cos (w0)), den = std::atan2 (-apA * std::sin (w0), 1.0f + apA * std::cos (w0));
+                apDelay = (float) nAp * (-(num - den) / w0);
+            }
+            const float period = (float) sr / f0;
+            const float delay = juce::jlimit (2.0f, (float) bufLen - 2.0f, period - apDelay);
+            const float fb = std::pow (10.0f, -3.0f * period / ((float) sr * juce::jmax (0.02f, s.decaySec)));
+            const float gain = s.amount / (float) nVoices;
+            for (int i = 0; i < n; ++i)
+            {
+                float rp = (float) L.w - delay; if (rp < 0) rp += (float) bufLen;
+                const int i0 = (int) rp; const float fr = rp - (float) i0;
+                float y = L.buf[(size_t) i0] + fr * (L.buf[(size_t) ((i0 + 1) % bufLen)] - L.buf[(size_t) i0]);
+                if (apA != 0.0f)
+                    for (auto& z : L.ap) { const float o = apA * y + z; z = y - apA * o; y = o; }
+                L.lp += (y - L.lp) * (1.0f - dampC);
+                const float wr = e[i] * 0.25f + fb * L.lp;
+                L.buf[(size_t) L.w] = std::tanh (wr);
+                L.w = (L.w + 1) % bufLen;
+                acc[(size_t) c][(size_t) i] += y * gain;
+            }
+        }
+    }
+
+    void processModal (int c, const float* e, int n, const Settings& s, int mat)
+    {
+        const float gain = s.amount / (float) nVoices * reso::materialGain[mat];
+        for (int v = 0; v < nVoices; ++v)
+        {
+            // coefficienti (cambiano con Decay/Damp/Inharmonicity: si ricalcolano a ogni blocco, sono pochi)
+            float c1[reso::maxModes], c2[reso::maxModes], gi[reso::maxModes];
+            for (int k = 0; k < reso::maxModes; ++k)
+            {
+                const float r0 = reso::materialRatio (mat, k);
+                const float ratio = std::pow (r0, 1.0f + 0.4f * s.inharm);          // più Inharmonicity = più stonato
+                const float f = freqs[(size_t) v] * ratio;
+                if (f > 0.45f * (float) sr) { c1[k] = c2[k] = gi[k] = 0.0f; continue; }
+                const float t60 = juce::jmax (0.02f, s.decaySec) * std::pow (ratio, -(0.2f + 2.0f * s.damp));
+                const float w = juce::MathConstants<float>::twoPi * f / (float) sr, r = std::exp (-6.91f / (t60 * (float) sr));
+                c1[k] = 2.0f * r * std::cos (w); c2[k] = r * r;
+                gi[k] = std::pow (ratio, -0.5f) * std::sin (w) * std::sqrt (2.0f * (1.0f - r * r));
+            }
+            auto& st = modal[(size_t) c][(size_t) v];
+            for (int i = 0; i < n; ++i)
+            {
+                float y = 0.0f;
+                for (int k = 0; k < reso::maxModes; ++k)
+                {
+                    const float o = c1[k] * st.y1[k] - c2[k] * st.y2[k] + gi[k] * e[i];
+                    st.y2[k] = st.y1[k]; st.y1[k] = o; y += o;
+                }
+                acc[(size_t) c][(size_t) i] += std::tanh (y * gain * 2.0f) * 0.5f;
+            }
+        }
+    }
+
+    struct Line { std::vector<float> buf; int w = 0; float lp = 0.0f; std::array<float, nAp> ap {}; };
+    struct Modal { float y1[reso::maxModes] {}, y2[reso::maxModes] {}; };
     std::array<std::array<Line, maxVoices>, 2> lines;
-    std::array<std::vector<float>, 2> acc;
+    std::array<std::array<Modal, maxVoices>, 2> modal {};
+    std::array<std::vector<float>, 2> acc, excite;
+    std::array<float, 2> strikeLp {}, strikeLp2 {}, envF {}, envS {};
+    std::array<std::array<float, 2>, 2> cleanH {};
+    float duckEnv = 0.0f, selfLow1 = 0.0f, selfLow2 = 0.0f;
+    std::vector<float> inSnap;
     std::array<float, maxVoices> freqs {};
-    int nVoices = 0;
+    int nVoices = 0, lastMaterial = -1;
     double sr = 44100.0;
 };

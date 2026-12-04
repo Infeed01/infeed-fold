@@ -119,6 +119,11 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "resoDecay", 3 }, "Reso Decay", rdR, 700.0f,
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
     p.push_back (std::make_unique<F> (ParameterID { "resoDamp", 3 }, "Reso Damp", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 45.0f, pct));
+    { StringArray m; for (auto* n : reso::materialNames) m.add (n);
+      p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "resoMaterial", 12 }, "Reso Material", m, 0)); }
+    p.push_back (std::make_unique<F> (ParameterID { "resoInharm", 12 }, "Reso Inharmonicity", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
+    p.push_back (std::make_unique<F> (ParameterID { "resoStrike", 12 }, "Reso Strike", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pct));
+    p.push_back (std::make_unique<F> (ParameterID { "resoClean", 12 }, "Reso Clean", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
 
     // --- ordine stadi, bypass
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "swapStages", 6 }, "Stage B First", false));
@@ -451,8 +456,12 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         eIn = eOut = 0.0f;
     }
     irTypeLoaded = -1; irSizeLoaded = -1.0f;
+    pmA = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 150.0 / sr));
+    pmAv = (float) (1.0 - std::exp (-1.0 / (0.3 * sr)));
+    std::fill (pmRing.begin(), pmRing.end(), 0.0f); pmW = 0;
+    pmIn1 = pmIn2 = pmL1 = pmL2 = pmR1 = pmR2 = 0.0f; pmLR = pmLL = pmRR = pmIO = pmII = pmOO = 0.0f;
     irTypeWanted = (int) param ("rumbleType"); irSizeWanted = param ("rumbleSize"); irCharWanted = param ("rumbleChar") * 0.01f; irCharLoaded = -1.0f;
-    loadIRNow(); reso.prepare (sr); reso.ensure (maxBlock);
+    loadIRNow(); reso.prepare (sr); reso.ensure (maxBlock); resoLow.assign ((size_t) maxBlock, 0.0f);
     resoKeySet = resoOctSet = resoChordSet = -1;
 
     for (auto* s : { &sMix, &sOut, &sSub }) s->reset (sr, 0.03);
@@ -526,6 +535,7 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     float pin = 0.0f;
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
         pin = juce::jmax (pin, buffer.getMagnitude (ch, 0, buffer.getNumSamples()));
+    phaseMeterIn (buffer);
 
     for (int start = 0; start < buffer.getNumSamples(); start += maxBlock)
     {
@@ -533,6 +543,7 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         blockPpq += juce::jmin (maxBlock, buffer.getNumSamples() - start) / sr * hostBpm / 60.0;
     }
 
+    phaseMeterOut (buffer);
     float pout = 0.0f;
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
         pout = juce::jmax (pout, buffer.getMagnitude (ch, 0, buffer.getNumSamples()));
@@ -871,8 +882,17 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         const int key = (int) param ("resoKey"), oct = (int) param ("resoOct"), chord = (int) param ("resoChord");
         if (key != resoKeySet || oct != resoOctSet || chord != resoChordSet)
         { reso.setNotes (key, oct + 1, chord); resoKeySet = key; resoOctSet = oct; resoChordSet = chord; }
-        reso.process (highBuf.getArrayOfWritePointers(), nch, len, param ("resoAmount") * 0.01f,
-                      param ("resoDecay") * 0.001f, param ("resoDamp") * 0.01f);
+        KeyResonator::Settings rz;
+        rz.amount = param ("resoAmount") * 0.01f; rz.decaySec = param ("resoDecay") * 0.001f; rz.damp = param ("resoDamp") * 0.01f;
+        rz.material = (int) param ("resoMaterial"); rz.inharm = param ("resoInharm") * 0.01f;
+        rz.strike = param ("resoStrike") * 0.01f; rz.clean = param ("resoClean") * 0.01f;
+        const float* lowMono = nullptr;
+        if (useSub)
+        {
+            for (int i = 0; i < len; ++i) resoLow[(size_t) i] = nch > 1 ? 0.5f * (lowBuf.getSample (0, i) + lowBuf.getSample (1, i)) : lowBuf.getSample (0, i);
+            lowMono = resoLow.data();
+        }
+        reso.process (highBuf.getArrayOfWritePointers(), nch, len, rz, lowMono);
     }
 
     // ---- rumble engine (dalla parte distorta, mono)
@@ -1052,3 +1072,40 @@ juce::AudioProcessorEditor* FoldProcessor::createEditor()
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new FoldProcessor(); }
+
+
+// ---------- misuratori di fase sulle basse (< 150 Hz) ----------
+// L/R: correlazione tra sinistra e destra dell'uscita (+1 mono solido, 0 largo, -1 si cancella in mono).
+// In/Out: correlazione tra l'ingresso (ritardato della latenza) e l'uscita: dice se il plugin ha spostato la fase del low end.
+void FoldProcessor::phaseMeterIn (const juce::AudioBuffer<float>& buffer)
+{
+    const int n = buffer.getNumSamples(), nch = juce::jmin (2, buffer.getNumChannels());
+    if (nch == 0) return;
+    for (int i = 0; i < n; ++i)
+    {
+        float m = buffer.getSample (0, i); if (nch > 1) m = 0.5f * (m + buffer.getSample (1, i));
+        pmIn1 += pmA * (m - pmIn1); pmIn2 += pmA * (pmIn1 - pmIn2);
+        pmRing[(size_t) (pmW & (pmRingSize - 1))] = pmIn2; ++pmW;
+    }
+}
+
+void FoldProcessor::phaseMeterOut (const juce::AudioBuffer<float>& buffer)
+{
+    const int n = buffer.getNumSamples(), nch = juce::jmin (2, buffer.getNumChannels());
+    if (nch == 0) return;
+    const int lat = juce::jlimit (0, pmRingSize - 1, getLatencySamples());
+    const auto base = pmW - (juce::int64) n - lat;      // campione d'ingresso che corrisponde al primo d'uscita
+    for (int i = 0; i < n; ++i)
+    {
+        const float l = buffer.getSample (0, i), r = nch > 1 ? buffer.getSample (1, i) : l;
+        pmL1 += pmA * (l - pmL1); pmL2 += pmA * (pmL1 - pmL2);
+        pmR1 += pmA * (r - pmR1); pmR2 += pmA * (pmR1 - pmR2);
+        const float o = 0.5f * (pmL2 + pmR2);
+        const float in = base + i >= 0 ? pmRing[(size_t) ((base + i) & (pmRingSize - 1))] : 0.0f;
+        pmLR += pmAv * (pmL2 * pmR2 - pmLR); pmLL += pmAv * (pmL2 * pmL2 - pmLL); pmRR += pmAv * (pmR2 * pmR2 - pmRR);
+        pmIO += pmAv * (in * o - pmIO); pmII += pmAv * (in * in - pmII); pmOO += pmAv * (o * o - pmOO);
+    }
+    const float floor = 1.0e-7f;   // circa -70 dB: sotto non c'è niente da misurare
+    phaseLR.store (pmLL > floor && pmRR > floor ? juce::jlimit (-1.0f, 1.0f, pmLR / std::sqrt (pmLL * pmRR)) : 2.0f);
+    phaseIO.store (pmII > floor && pmOO > floor ? juce::jlimit (-1.0f, 1.0f, pmIO / std::sqrt (pmII * pmOO)) : 2.0f);
+}
