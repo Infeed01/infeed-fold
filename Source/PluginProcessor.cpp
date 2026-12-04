@@ -30,8 +30,8 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     auto ch  = A().withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v * 100.0f)) + " %"; });
 
     // --- stadio A (id originali della v1, per riaprire i progetti vecchi)
-    p.push_back (std::make_unique<F> (ParameterID { "drive", 1 }, "Drive A", NormalisableRange<float> (0.0f, 48.0f, 0.01f), 12.0f, db));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "shape", 1 }, "Model A", modelList(), 2));
+    p.push_back (std::make_unique<F> (ParameterID { "drive", 1 }, "Drive A", NormalisableRange<float> (0.0f, 48.0f, 0.01f), 0.0f, db));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "shape", 1 }, "Model A", modelList(), (int) fold::Model::SoftClip));
     p.push_back (std::make_unique<F> (ParameterID { "charA", 2 }, "Character A", NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f, ch));
     p.push_back (std::make_unique<F> (ParameterID { "bias", 1 }, "Bias", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f,
         A().withStringFromValueFunction ([] (float v, int) { return String (v * 100.0f, 0) + " %"; })));
@@ -39,7 +39,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     // --- stadio B
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "stageB", 2 }, "Stage B", false));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "shapeB", 2 }, "Model B", modelList(), 3));
-    p.push_back (std::make_unique<F> (ParameterID { "driveB", 2 }, "Drive B", NormalisableRange<float> (0.0f, 36.0f, 0.01f), 6.0f, db));
+    p.push_back (std::make_unique<F> (ParameterID { "driveB", 2 }, "Drive B", NormalisableRange<float> (0.0f, 36.0f, 0.01f), 0.0f, db));
     p.push_back (std::make_unique<F> (ParameterID { "charB", 2 }, "Character B", NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f, ch));
 
     // --- dinamica e colore prima della distorsione
@@ -82,7 +82,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "gate", 2 }, "Gate", NormalisableRange<float> (-80.0f, -10.0f, 0.1f), -80.0f,
         A().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return v <= -79.9f ? String ("Off") : String (v, 0) + " dB"; })));
     p.push_back (std::make_unique<F> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
-    p.push_back (std::make_unique<F> (ParameterID { "out", 1 }, "Output", NormalisableRange<float> (-24.0f, 12.0f, 0.01f), -6.0f, db));
+    p.push_back (std::make_unique<F> (ParameterID { "out", 1 }, "Output", NormalisableRange<float> (-24.0f, 12.0f, 0.01f), 0.0f, db));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "clipMode", 2 }, "Out Clip", StringArray { "Off", "Soft", "Hard" }, 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "os", 1 }, "Oversampling", StringArray { "1x", "2x", "4x", "8x" }, 2));
 
@@ -123,6 +123,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     // --- ordine stadi, bypass
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "swapStages", 6 }, "Stage B First", false));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "bypass", 6 }, "Bypass", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "rumbleInv", 9 }, "Rumble Invert", false));
 
     StringArray dests; for (auto* n : mod::destNames) dests.add (n);
     auto ms = [] (float v, int) { return v < 10.0f ? String (v, 1) + " ms" : String (juce::roundToInt (v)) + " ms"; };
@@ -243,6 +244,10 @@ void FoldProcessor::setCurrentProgram (int index)
     for (auto* prm : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
             if (r->getParameterID() != "os" && r->getParameterID() != "bypass") r->setValueNotifyingHost (r->getDefaultValue());
+    // i preset di fabbrica sono stati creati con i vecchi default (Laser, Drive 12/6 dB, Output -6 dB)
+    if (index > 0)
+        for (auto [id, v] : std::initializer_list<std::pair<const char*, float>> { {"shape", (float) fold::Model::Laser}, {"drive", 12.0f}, {"driveB", 6.0f}, {"out", -6.0f} })
+            if (auto* r = apvts.getParameter (id)) r->setValueNotifyingHost (r->convertTo0to1 (v));
     for (auto& [id, v] : presets()[(size_t) index].values)
         if (auto* r = apvts.getParameter (id)) r->setValueNotifyingHost (r->convertTo0to1 (v));
     setCurve (curve::shape (presets()[(size_t) index].curveShape));
@@ -394,6 +399,8 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     dryBuf.setSize ((int) nch, maxBlock); lowBuf.setSize ((int) nch, maxBlock); highBuf.setSize ((int) nch, maxBlock);
     preGain.assign ((size_t) maxBlock, 1.0f); driveMod.assign ((size_t) maxBlock, 1.0f);
+    corrLp = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 150.0 / sr));
+    corrAv = (float) (1.0 / (0.3 * sr)); corrA = corrB = corrAB = corrAA = corrBB = 0.0f;
     rumbleIn.assign ((size_t) maxBlock, 0.0f); rumbleOut.assign ((size_t) maxBlock, 0.0f); hitAge.assign ((size_t) maxBlock, 1 << 30);
     hit.prepare (sr); rumble.prepare (sr, maxBlock);
     pitchLookahead = juce::roundToInt (0.03 * sr);
@@ -539,7 +546,13 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     sOut.setTargetValue (juce::Decibels::decibelsToGain (param ("out")));
     sSub.setTargetValue (juce::Decibels::decibelsToGain (param ("subGain"), -59.9f));
     sHigh.setTargetValue (juce::Decibels::decibelsToGain (param ("highGain"), -59.9f));
-    sBypass.setTargetValue (param ("bypass") > 0.5f ? 1.0f : 0.0f);
+    // tutto a riposo (come appena inserito): l'uscita è identica all'ingresso, solo ritardata della latenza
+    const bool neutral = param ("drive") < 0.005f && std::abs (param ("bias")) < 1.0e-4f && (! useB || param ("driveB") < 0.005f)
+                      && std::abs (trans) < 1.0e-4f && std::abs (tail) < 1.0e-4f && ! useFocus && ! useGate && param ("pitchOn") < 0.5f
+                      && ! useSub && std::abs (param ("highGain")) < 0.05f && ! useTone && param ("mix") > 99.95f
+                      && std::abs (param ("out")) < 0.005f && clipMode == 0 && param ("rumbleOn") < 0.5f && param ("resoOn") < 0.5f
+                      && param ("curveOn") < 0.5f && param ("envOn") < 0.5f && param ("lfoOn") < 0.5f;
+    sBypass.setTargetValue (param ("bypass") > 0.5f || neutral ? 1.0f : 0.0f);
     const bool swapAB = param ("swapStages") > 0.5f;
 
     const bool pitchOn = param ("pitchOn") > 0.5f;
@@ -739,13 +752,21 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     auto work = os ? os->processSamplesUp (highBlock) : highBlock;
     const int wn = (int) work.getNumSamples(), factor = 1 << currentOs;
     const float fsOs = (float) (sr * factor);
+    auto stage = [fsOs] (int model, float in, float c, auto& st, float amt)
+    {
+        const float sh = fold::process (model, in, c, st, fsOs);
+        return amt >= 1.0f ? sh : in + amt * (sh - in);
+    };
     for (int i = 0; i < wn; ++i)
     {
         const size_t bi = (size_t) (i / factor);
-        const float gA = sDriveA.getNextValue() * driveMod[bi];
+        // la distorsione entra gradualmente nei primi 3 dB di Drive: a 0 dB lo stadio è pulito
+        const float kA = sDriveA.getNextValue(), amtA = juce::jlimit (0.0f, 1.0f, (kA - 1.0f) * 2.4245f);
+        const float gA = kA * driveMod[bi];
         const float b = juce::jlimit (-1.0f, 1.0f, sBias.getNextValue() + biasMod[bi]);
         const float cA = juce::jlimit (0.0f, 1.0f, sCharA.getNextValue() + charMod[bi]);
-        const float gB = sDriveB.getNextValue() * preGainB[bi];
+        const float kB = sDriveB.getNextValue(), amtB = juce::jlimit (0.0f, 1.0f, (kB - 1.0f) * 2.4245f);
+        const float gB = kB * preGainB[bi];
         const float cB = juce::jlimit (0.0f, 1.0f, sCharB.getNextValue() + modBuf[mod::CharB][bi]);
         for (int ch = 0; ch < nch; ++ch)
         {
@@ -754,13 +775,13 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             if (useB && swapAB)
             {
                 // ordine invertito: prima lo stadio B, poi lo stadio A
-                y = fold::process (modelB, d[i] * gB, cB, stB[(size_t) ch], fsOs);
-                y = fold::process (modelA, y * gA + b, cA, stA[(size_t) ch], fsOs);
+                y = stage (modelB, d[i] * gB, cB, stB[(size_t) ch], amtB);
+                y = stage (modelA, y * gA + b, cA, stA[(size_t) ch], amtA);
             }
             else
             {
-                y = fold::process (modelA, d[i] * gA + b, cA, stA[(size_t) ch], fsOs);
-                if (useB) y = fold::process (modelB, y * gB, cB, stB[(size_t) ch], fsOs);
+                y = stage (modelA, d[i] * gA + b, cA, stA[(size_t) ch], amtA);
+                if (useB) y = stage (modelB, y * gB, cB, stB[(size_t) ch], amtB);
             }
             d[i] = y;
         }
@@ -864,6 +885,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         rumblePeak.store (juce::jmax (rp, rumblePeak.load() * 0.9f));
     }
 
+    const float rumbleSign = param ("rumbleInv") > 0.5f ? -1.0f : 1.0f;
     // ---- somma, mix, uscita, bypass
     for (int i = 0; i < len; ++i)
     {
@@ -878,13 +900,28 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             float wet = highBuf.getSample (ch, i) * hg;
             if (useSub) { lowDelay.pushSample (ch, lowBuf.getSample (ch, i)); wet += lowDelay.popSample (ch); }
             float y = dry + (wet - dry) * mix;
-            if (rumbleOn) y += rumbleOut[(size_t) i];
+            if (rumbleOn)
+            {
+                const float r = rumbleOut[(size_t) i] * rumbleSign;
+                if (ch == 0)
+                {
+                    // fase tra kick e rumble sulle basse (sotto ~150 Hz): +1 = in fase, -1 = si cancellano
+                    corrA += corrLp * (y - corrA); corrB += corrLp * (r - corrB);
+                    corrAB += corrAv * (corrA * corrB - corrAB);
+                    corrAA += corrAv * (corrA * corrA - corrAA);
+                    corrBB += corrAv * (corrB * corrB - corrBB);
+                }
+                y += r;
+            }
             y *= outG;
             if (clipMode == 1) y = std::tanh (y);
             else if (clipMode == 2) y = juce::jlimit (-1.0f, 1.0f, y);
             buffer.setSample (ch, start + i, y + (raw - y) * bp);
         }
     }
+    if (rumbleOn && corrBB > 1.0e-9f && corrAA > 1.0e-9f)
+        rumbleCorr.store (juce::jlimit (-1.0f, 1.0f, corrAB / std::sqrt (corrAA * corrBB)));
+    else if (! rumbleOn) rumbleCorr.store (2.0f);   // 2 = niente da misurare
 }
 
 void FoldProcessor::handleAsyncUpdate()

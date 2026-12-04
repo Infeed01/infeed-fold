@@ -31,6 +31,47 @@ int main()
     msg.getDynamicObject()->setProperty ("id", "drive"); msg.getDynamicObject()->setProperty ("n", 0.5);
     br.handle (msg);
     auto t2 = juce::JSON::toString (br.makeTick(), true);
+    // appena inserito: l'uscita deve essere identica all'ingresso (ritardata della latenza)
+    {
+        FoldProcessor q; q.prepareToPlay (sr, B);
+        juce::AudioBuffer<float> b4 (2, B); std::vector<float> in, out; double ph4 = 0;
+        for (int s = 0; s < (int) (sr * 1.0); s += B)
+        {
+            for (int i = 0; i < B; ++i)
+            {
+                const int kk = (s + i) % 17640; const double t = kk / sr; if (kk == 0) ph4 = 0;
+                ph4 += 2 * M_PI * (45 + 150 * std::exp (-t * 30)) / sr;
+                const float v = (float) (0.95 * std::sin (ph4) * std::exp (-t * 3.0)); in.push_back (v);
+                b4.setSample (0, i, v); b4.setSample (1, i, v);
+            }
+            q.processBlock (b4, m);
+            for (int i = 0; i < B; ++i) out.push_back (b4.getSample (0, i));
+        }
+        const int L = q.getLatencySamples(); double maxd = 0;
+        for (size_t i = (size_t) L + 2000; i < out.size(); ++i) maxd = std::max (maxd, (double) std::abs (out[i] - in[i - (size_t) L]));
+        fprintf (stderr, "  default: latency %d, max difference %.9f\n", L, maxd);
+    }
+    // plugin appena inserito (e Init da un altro preset): l'uscita deve essere identica all'ingresso ritardato
+    for (int scenario = 0; scenario < 2; ++scenario)
+    {
+        FoldProcessor q; if (scenario == 1) { q.setCurrentProgram (3); q.setCurrentProgram (0); }
+        q.prepareToPlay (sr, B);
+        juce::AudioBuffer<float> b4 (2, B); std::vector<float> in, out; double ph4 = 0; const int per = (int) (sr * 0.4);
+        for (int s = 0; s < per * 3; s += B)
+        {
+            for (int i = 0; i < B; ++i)
+            {
+                const int kk = (s + i) % per; const double t = kk / sr; if (kk == 0) ph4 = 0;
+                ph4 += 2 * M_PI * (45 + 150 * std::exp (-t * 30)) / sr;
+                const float v = (float) (0.9 * std::sin (ph4) * std::exp (-t * 3.0)); b4.setSample (0, i, v); b4.setSample (1, i, v); in.push_back (v);
+            }
+            q.processBlock (b4, m);
+            for (int i = 0; i < B; ++i) out.push_back (b4.getSample (0, i));
+        }
+        const int L = q.getLatencySamples(); double mx = 0;
+        for (size_t i = (size_t) L + 4096; i < out.size(); ++i) mx = std::max (mx, (double) std::abs (out[i] - in[i - (size_t) L]));
+        fprintf (stderr, "  default scenario %d: latency %d, max diff %.2e\n", scenario, L, mx);
+    }
     // valori scritti a mano
     for (auto [id, txt] : std::vector<std::pair<const char*, const char*>> { {"drive","12"},{"drive","12 dB"},{"tone","9k"},{"tone","4500"},{"focusFreq","120"},{"charA","35"},{"gate","off"},{"gate","-40"},{"out","-6"},{"envDec","250"},{"lfoRate","2.5"},{"rumbleSize","80"} })
     {

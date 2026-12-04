@@ -89,6 +89,7 @@ public:
         m->setProperty ("b", round3 (proc.bpmView.load()));
         m->setProperty ("ag", round3 (proc.autoGainDb.load()));
         m->setProperty ("r", round3 (proc.rumblePeak.load()));
+        m->setProperty ("rc", round3 (proc.rumbleCorr.load()));
         m->setProperty ("cpu", round3 ((float) proc.loadMeter.getLoadAsProportion()));
         o->setProperty ("m", juce::var (m));
 

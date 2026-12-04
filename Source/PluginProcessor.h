@@ -52,7 +52,8 @@ public:
     juce::StringArray getUserBanks() const { return userBanks; }
     bool deleteUserPreset (int index);
     std::atomic<int> presetListVersion { 0 };
-    std::atomic<int> uiPage { 0 };                    // pagina aperta nell'interfaccia (salvata col progetto)
+    std::atomic<int> uiPage { 0 };
+    std::atomic<float> rumbleCorr { 2.0f };           // fase kick/rumble sulle basse (-1..+1), 2 = rumble spento                    // pagina aperta nell'interfaccia (salvata col progetto)
     juce::AudioProcessLoadMeasurer loadMeter;          // solo per il test del consumo CPU
 
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -96,6 +97,7 @@ private:
     std::vector<juce::uint8> hitFlags, preHitFlags;
     std::vector<int> rumbleAge;
     std::vector<float> pitchMod;
+    float corrLp = 0.0f, corrAv = 0.0f, corrA = 0.0f, corrB = 0.0f, corrAB = 0.0f, corrAA = 0.0f, corrBB = 0.0f;
     int osLatency = 0, pitchLookahead = 0, preLat = 0, postLat = 0, pitchKey = -1, ageD = 1 << 30;
     void updatePitchRouting();
     juce::Array<juce::File> userPresets;
