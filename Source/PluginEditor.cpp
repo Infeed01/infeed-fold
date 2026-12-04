@@ -434,8 +434,8 @@ FoldEditor::FoldEditor (FoldProcessor& p)
       sub (p.apvts, "sub", "Sub Keep"), subGain (p.apvts, "subGain", "Sub Level"), highGain (p.apvts, "highGain", "High Level"), tone (p.apvts, "tone", "Tone"),
       mix (p.apvts, "mix", "Mix"), out (p.apvts, "out", "Output"),
       rLevel (p.apvts, "rumbleLevel", "Level"), rSize (p.apvts, "rumbleSize", "Size"), rDrive (p.apvts, "rumbleDrive", "Drive"),
-      rTone (p.apvts, "rumbleTone", "Tone"), rDuck (p.apvts, "rumbleDuck", "Duck"),
-      rPre (p.apvts, "rumblePre", "Pre-delay"), rBounce (p.apvts, "rumbleBounce", "Bounce"),
+      rTone (p.apvts, "rumbleTone", "Tone"), rDuck (p.apvts, "rumbleDuck", "Depth"),
+      rPre (p.apvts, "rumblePre", "Pre-delay"), rBounce (p.apvts, "rumbleChar", "Character"),
       qAmount (p.apvts, "resoAmount", "Amount"), qDecay (p.apvts, "resoDecay", "Decay"), qDamp (p.apvts, "resoDamp", "Damp"),
       cLen (p.apvts, "curveLen", "Length"), cDepth (p.apvts, "curveDepth", "Depth"),
       eAtt (p.apvts, "envAtt", "Attack"), eHold (p.apvts, "envHold", "Hold"), eDec (p.apvts, "envDec", "Decay"), eSus (p.apvts, "envSus", "Sustain"),
@@ -515,9 +515,9 @@ FoldEditor::FoldEditor (FoldProcessor& p)
         juce::ignoreUnused (this);
     };
     curveEd.reload();
-    rSync.addItemList ({ "Duck 1/16", "Duck 1/8", "Duck 1/4", "Duck 1/2" }, 1);
+    rSync.addItemList ({ "1 Beat", "2 Beats", "1 Bar" }, 1);
     { juce::StringArray t; for (auto* n : rumbleir::typeNames) t.add (n); rType.addItemList (t, 1); }
-    rPulse.addItemList ({ "Pulse Off", "Pulse 1/8", "Pulse 1/16", "Pulse 1/16T", "Pulse 1/32" }, 1);
+    { juce::StringArray t; for (auto* n : rumbleir::satNames) t.add (n); rPulse.addItemList (t, 1); }
     loadIR.onClick = [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Scegli una IR (WAV o AIFF)", juce::File::getSpecialLocation (juce::File::userHomeDirectory), "*.wav;*.aif;*.aiff");
@@ -527,7 +527,7 @@ FoldEditor::FoldEditor (FoldProcessor& p)
     qKey.addItemList ({ "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 1);
     qOct.addItemList ({ "Ott 1", "Ott 2", "Ott 3", "Ott 4" }, 1);
     qChord.addItemList ({ "Root", "Root + 5th", "Root + Oct", "Minor", "Major" }, 1);
-    for (auto [box, id] : std::initializer_list<std::pair<juce::ComboBox*, const char*>> { { &rType, "rumbleType" }, { &rPulse, "rumblePulse" }, { &rSync, "rumbleSync" }, { &qKey, "resoKey" }, { &qOct, "resoOct" }, { &qChord, "resoChord" } })
+    for (auto [box, id] : std::initializer_list<std::pair<juce::ComboBox*, const char*>> { { &rType, "rumbleType" }, { &rPulse, "rumbleSat" }, { &rSync, "rumbleDrawLen" }, { &qKey, "resoKey" }, { &qOct, "resoOct" }, { &qChord, "resoChord" } })
         extraCombo.push_back (std::make_unique<CA> (p.apvts, id, *box));
     for (auto [b, id] : std::initializer_list<std::pair<juce::ToggleButton*, const char*>> { { &rumbleOn, "rumbleOn" }, { &resoOn, "resoOn" }, { &curveOn, "curveOn" } })
         extraBtn.push_back (std::make_unique<BA> (p.apvts, id, *b));

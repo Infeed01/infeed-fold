@@ -6,6 +6,7 @@
 #include "Specials.h"
 #include "Pitch.h"
 #include "Curve.h"
+#include "Undo.h"
 #include "Mod.h"
 
 struct Preset
@@ -62,6 +63,7 @@ public:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     static const std::vector<Preset>& presets();
     juce::AudioProcessorValueTreeState apvts;
+    UndoHistory history;   // Cmd+Z dall'interfaccia (solo thread dei messaggi)
 
     std::atomic<float> peakIn { 0.0f }, peakOut { 0.0f }, gateOpen { 0.0f }, autoGainDb { 0.0f };
     std::atomic<float> curvePos { -1.0f }, hitFlash { 0.0f }, rumblePeak { 0.0f };

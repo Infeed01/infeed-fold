@@ -16,6 +16,8 @@ public:
         lastSent.assign (params.size(), -1.0f);
     }
 
+    juce::HashMap<juce::String, float> gestureStart;   // valore all'inizio di ogni gesto (per Cmd+Z)
+
     juce::var makeInit()
     {
         auto* o = new juce::DynamicObject();
@@ -160,8 +162,24 @@ public:
             const float n = juce::jlimit (0.0f, 1.0f, (float) (double) msg.getProperty ("n", 0.0));
             r->setValueNotifyingHost (n);
         }
-        else if (t == "begin" && r != nullptr) r->beginChangeGesture();
-        else if (t == "end" && r != nullptr) r->endChangeGesture();
+        else if (t == "begin" && r != nullptr)
+        {
+            if (! gestureStart.contains (r->getParameterID())) gestureStart.set (r->getParameterID(), r->getValue());
+            r->beginChangeGesture();
+        }
+        else if (t == "end" && r != nullptr)
+        {
+            r->endChangeGesture();
+            const auto id = r->getParameterID();
+            if (gestureStart.contains (id))
+            {
+                recordParam (*r, gestureStart[id]);
+                gestureStart.remove (id);
+            }
+        }
+        else if (t == "undo") applyHistory (true);
+        else if (t == "redo") applyHistory (false);
+        else if (t == "nudge" && r != nullptr) nudge (*r, (int) msg.getProperty ("d", 1), (bool) msg.getProperty ("fine", false));
         else if (t == "program")
         {
             proc.setCurrentProgram ((int) msg.getProperty ("i", 0));
@@ -171,11 +189,20 @@ public:
         else if (t == "savePreset") proc.saveUserPreset (msg.getProperty ("name", "").toString(), msg.getProperty ("bank", "").toString());
         else if (t == "rescan") proc.rescanUserPresets();
         else if (t == "deletePreset") proc.deleteUserPreset ((int) msg.getProperty ("i", -1));
-        else if (t == "setText" && r != nullptr) setFromText (*r, msg.getProperty ("text", "").toString());
+        else if (t == "setText" && r != nullptr)
+        {
+            const float before = r->getValue();
+            r->beginChangeGesture(); setFromText (*r, msg.getProperty ("text", "").toString()); r->endChangeGesture();
+            recordParam (*r, before);
+        }
         else if (t == "rcurve")
         {
             auto nodes = parseNodes (msg);
-            if (nodes.size() >= 2) { proc.setRumbleCurve (nodes); lastRcVersion = proc.rumbleCurveVersion.load(); }
+            if (nodes.size() >= 2)
+            {
+                recordCurve (UndoHistory::RumbleCurve, proc.getRumbleCurve(), nodes);
+                proc.setRumbleCurve (nodes); lastRcVersion = proc.rumbleCurveVersion.load();
+            }
         }
         else if (t == "curve")
         {
@@ -190,10 +217,84 @@ public:
             {
                 std::sort (nodes.begin(), nodes.end(), [] (const curve::Node& a, const curve::Node& b) { return a.x < b.x; });
                 nodes.front().x = 0.0f; nodes.back().x = 1.0f;
+                recordCurve (UndoHistory::Curve, proc.getCurve(), nodes);
                 proc.setCurve (nodes);
                 lastCurveVersion = proc.curveVersion.load();   // niente eco verso l'interfaccia
             }
         }
+    }
+
+    // ---------- Cmd+Z ----------
+    void recordParam (juce::RangedAudioParameter& r, float before)
+    {
+        const float after = r.getValue();
+        if (std::abs (after - before) < 1.0e-6f) return;
+        auto& h = proc.history;
+        if (auto* e = h.mergeable (UndoHistory::Param, r.getParameterID(), 0.0)) { e->after = after; e->time = UndoHistory::now(); return; }
+        UndoHistory::Edit e; e.kind = UndoHistory::Param; e.id = r.getParameterID(); e.before = before; e.after = after;
+        h.push (std::move (e));
+    }
+    void recordCurve (UndoHistory::Kind k, std::vector<curve::Node> before, const std::vector<curve::Node>& after)
+    {
+        auto& h = proc.history;
+        const juce::String id = k == UndoHistory::Curve ? "curve" : "rcurve";
+        if (auto* e = h.mergeable (k, id)) { e->cAfter = after; e->time = UndoHistory::now(); return; }
+        UndoHistory::Edit e; e.kind = k; e.id = id; e.cBefore = std::move (before); e.cAfter = after;
+        h.push (std::move (e));
+    }
+    void applyHistory (bool isUndo)
+    {
+        auto& h = proc.history;
+        auto& from = isUndo ? h.undo : h.redo;
+        auto& to = isUndo ? h.redo : h.undo;
+        if (from.empty()) return;
+        auto e = from.back(); from.pop_back();
+        if (e.kind == UndoHistory::Param)
+        {
+            if (auto* r = proc.apvts.getParameter (e.id))
+            {
+                r->beginChangeGesture(); r->setValueNotifyingHost (isUndo ? e.before : e.after); r->endChangeGesture();
+            }
+        }
+        // le curve tornano anche all'interfaccia (la versione cambia e il tick la rimanda)
+        else if (e.kind == UndoHistory::Curve) proc.setCurve (isUndo ? e.cBefore : e.cAfter);
+        else proc.setRumbleCurve (isUndo ? e.cBefore : e.cAfter);
+        e.time = 0; to.push_back (std::move (e));
+    }
+
+    // ---------- frecce della tastiera: un passo alla volta (Shift = passo fine) ----------
+    void nudge (juce::RangedAudioParameter& r, int dir, bool fine)
+    {
+        dir = dir >= 0 ? 1 : -1;
+        const float before = r.getValue();
+        float n = before;
+        if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (&r))
+        {
+            const int N = c->choices.size(), i = juce::jlimit (0, N - 1, c->getIndex() + dir);
+            n = N > 1 ? (float) i / (float) (N - 1) : 0.0f;
+        }
+        else if (dynamic_cast<juce::AudioParameterBool*> (&r) != nullptr) n = dir > 0 ? 1.0f : 0.0f;
+        else
+        {
+            const auto& rg = r.getNormalisableRange();
+            const float v = rg.convertFrom0to1 (before), span = rg.end - rg.start;
+            const auto label = r.getLabel().trim();
+            float nv;
+            if (label == "dB")      nv = v + (float) dir * (fine ? 0.1f : 1.0f);                    // 1 dB
+            else if (label == "Hz") nv = v * std::exp2 ((float) dir * (fine ? 0.1f : 1.0f) / 12.0f); // 1 semitono
+            else if (label == "ms") nv = v + (float) dir * (span > 400.0f ? (fine ? 1.0f : 10.0f) : (fine ? 0.1f : 1.0f));
+            else if (label == "st" || label == "%") nv = v + (float) dir * (fine ? 0.1f : 1.0f);
+            else nv = v + (float) dir * span * (fine ? 0.001f : 0.01f);                               // 1% della corsa
+            nv = juce::jlimit (rg.start, rg.end, nv);
+            n = rg.convertTo0to1 (nv);
+            // se lo scatto della griglia riporta allo stesso valore, prova a muoversi di un passo minimo
+            if (std::abs (n - before) < 1.0e-6f) n = juce::jlimit (0.0f, 1.0f, before + (float) dir * 0.001f);
+        }
+        r.beginChangeGesture(); r.setValueNotifyingHost (n); r.endChangeGesture();
+        // più pressioni consecutive sullo stesso knob = un solo passo di Cmd+Z
+        auto& h = proc.history;
+        if (auto* e = h.mergeable (UndoHistory::Param, r.getParameterID())) { e->after = r.getValue(); e->time = UndoHistory::now(); }
+        else recordParam (r, before);
     }
 
     // valore scritto a mano sotto un knob: cerca la posizione del knob che mostra quel numero,

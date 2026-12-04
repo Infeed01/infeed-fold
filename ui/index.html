@@ -67,6 +67,15 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 .knob .v{font:13px "Share Tech Mono";color:#ffb39f;text-shadow:0 0 6px rgba(255,60,30,.6);margin-top:1px;white-space:nowrap}
 .sel{position:absolute;display:flex;align-items:center;gap:10px}
 .sel .lcd{min-width:150px;font-size:14px;padding:5px 10px}
+.lcd span.dd{cursor:pointer}
+.lcd span.dd:hover{color:#fff}
+#dd{position:absolute;z-index:38;display:none;background:#120605;border:1px solid #5a1a12;border-radius:6px;box-shadow:0 10px 28px rgba(0,0,0,.85),inset 0 0 12px rgba(255,40,20,.18);
+ padding:4px;max-height:420px;overflow:auto;font:14px "Share Tech Mono",monospace;color:#ff8a6a}
+#dd.cols{column-count:2;column-gap:4px}
+#dd div{padding:5px 14px;border-radius:4px;cursor:pointer;white-space:nowrap;break-inside:avoid}
+#dd div:hover{background:#3a0d0a;color:#fff}
+#dd div.cur{color:#fff;text-shadow:0 0 8px rgba(255,60,30,.9)}
+.knob.kb .small{color:#ff8a6a}
 .hint{position:absolute;right:18px;bottom:8px;font:11px "Share Tech Mono";color:#6c6a65}
 .inlogo{position:absolute;left:124px;bottom:14px;width:88px;height:auto;pointer-events:none;filter:drop-shadow(0 2px 2px #000) drop-shadow(0 0 6px rgba(200,40,20,.25));opacity:.92}
 .page{position:absolute;inset:0;pointer-events:none;display:none}.page.on{display:block}.page>*{pointer-events:auto}
@@ -185,6 +194,7 @@ function shaper(m,x,c){switch(m){
  case 7:{const o=0.15+0.5*c,a=Math.tanh(x+o)-Math.tanh(o);return Math.tanh((3+6*c)*a)}
  case 8:{const L=Math.pow(2,14-11*c);return Math.round(Math.max(-1,Math.min(1,x))*L)/L}
  case 9:return Math.sin(HP*Math.sin(HP*x)*0.96*1.6)
+ case 10:return Math.tanh(Math.sin(HP*x)*0.9)
  default:return x}}
 function chain(x){const g=Math.pow(10,V("drive")/20),gB=Math.pow(10,V("driveB")/20),mA=IX("shape"),mB=IX("shapeB"),b=V("bias"),cA=V("charA"),cB=V("charB");
  const aA=Math.min(1,Math.max(0,(g-1)*2.4245)),aB=Math.min(1,Math.max(0,(gB-1)*2.4245));
@@ -195,8 +205,8 @@ function chain(x){const g=Math.pow(10,V("drive")/20),gB=Math.pow(10,V("driveB")/
 // ================= helper grafici =================
 const LABEL={drive:"Drive",charA:"Character",bias:"Bias",driveB:"Drive",charB:"Character",transient:"Transient",tail:"Tail drive",focusFreq:"Focus",
  focusGain:"Focus dB",gate:"Gate",pitchSemi:"Pitch",pitchGlide:"Glide",pitchMix:"Mix",sub:"Sub keep",subGain:"Sub level",highGain:"High level",tone:"Tone",mix:"Mix",out:"Output",
- rumbleLevel:"Level",rumbleSize:"Size",rumblePre:"Pre-delay",rumbleDrive:"Drive",rumbleTone:"Tone",rumbleDuck:"Depth",rumbleBounce:"Amount",
- rumbleChar:"Character",rumbleDuckAtt:"Attack",rumbleDuckHold:"Hold",rumbleSmooth:"Smooth",rumbleSwing:"Swing",rumbleBDecay:"Decay",
+ rumbleLevel:"Level",rumbleSize:"Size",rumblePre:"Pre-delay",rumbleDrive:"Drive",rumbleTone:"Tone",rumbleDuck:"Depth",
+ rumbleChar:"Character",
  resoAmount:"Amount",resoDecay:"Decay",resoDamp:"Damp",curveDepth:"Depth",curveLen:"Length",envAtt:"Attack",envHold:"Hold",envDec:"Decay",envSus:"Sustain",
  envDepth:"Depth",lfoRate:"Rate",lfoPhase:"Phase",lfoDepth:"Depth"};
 const BI=new Set(["bias","transient","tail","focusGain","out","curveDepth","envDepth","lfoDepth","pitchSemi"]);
@@ -208,6 +218,7 @@ const FR=128,FC=16,FS=192;
 function knob(parent,id,x,y){const p=PR[id];if(!p)return;const k=document.createElement("div");k.className="knob";k.style.left=x+"px";k.style.top=y+"px";
  k.innerHTML=`<div class="small">${LABEL[id]||p.name}</div><canvas width="168" height="168" aria-label="${LABEL[id]||p.name}"></canvas><div class="v"></div>`;parent.appendChild(k);
  const c=k.querySelector("canvas"),vEl=k.querySelector(".v");const o={id,c,vEl,glow:0,lab:k.querySelector(".small")};knobs.push(o);
+ k.addEventListener("pointerenter",()=>setKb(id,k));
  let sy=0,sn=0;
  c.addEventListener("pointerdown",e=>{if(e.button!==0)return;c.setPointerCapture(e.pointerId);sy=e.clientY;sn=PR[id].n;dragId=id;send({t:"begin",id})});
  c.addEventListener("pointermove",e=>{if(!c.hasPointerCapture(e.pointerId))return;const sc=(e.shiftKey?900:220)*scale;setN(id,sn+(sy-e.clientY)/sc);o.glow=1;drawKnob(o)});
@@ -238,11 +249,35 @@ function drawKnob(o){const g=o.c.getContext("2d"),W=168,cx=84,cy=84,p=PR[o.id];g
  if(o.id==="focusGain"){const filt=IX("focusType")>0;o.lab.textContent=filt?"Resonance":"Focus dB";if(filt)txt="Q "+focusQ(V("focusGain")).toFixed(2)}
  if(!o.vEl.querySelector("input"))o.vEl.textContent=txt}
 const CH=id=>PR[id]?PR[id].choices.map(s=>s.toUpperCase()):[];
+// ---------- menu a tendina (click sul testo di un selettore) ----------
+let ddClose=null;
+function openDD(anchor,list,cur,pick){
+ const ui=document.getElementById("ui");let dd=document.getElementById("dd");
+ if(!dd){dd=document.createElement("div");dd.id="dd";ui.appendChild(dd);
+  document.addEventListener("pointerdown",e=>{if(ddClose&&!dd.contains(e.target))ddClose()},true);
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&ddClose)ddClose()})}
+ if(ddClose){const was=dd._anchor===anchor;ddClose();if(was)return}
+ dd.innerHTML="";dd.classList.toggle("cols",list.length>14);
+ list.forEach((t,i)=>{const it=document.createElement("div");it.textContent=t;if(i===cur)it.className="cur";
+  it.onclick=e=>{e.stopPropagation();ddClose();pick(i)};dd.appendChild(it)});
+ const ur=ui.getBoundingClientRect(),ar=anchor.getBoundingClientRect();
+ dd.style.display="block";dd.style.minWidth=(ar.width/scale)+"px";dd._anchor=anchor;
+ let left=(ar.left-ur.left)/scale,top=(ar.bottom-ur.top)/scale+4;
+ const w=dd.offsetWidth,h=dd.offsetHeight;
+ if(left+w>1462)left=1462-w;if(top+h>672)top=Math.max(8,(ar.top-ur.top)/scale-h-4);
+ dd.style.left=left+"px";dd.style.top=top+"px";
+ const c=dd.querySelector(".cur");if(c&&!dd.classList.contains("cols"))dd.scrollTop=Math.max(0,c.offsetTop-dd.clientHeight/2);
+ ddClose=()=>{dd.style.display="none";dd._anchor=null;ddClose=null}}
+// controllo sotto il mouse: le frecce della tastiera lo spostano di un passo
+let kbT=null;
+function setKb(id,el){if(kbT&&kbT.el&&kbT.el!==el)kbT.el.classList.remove("kb");kbT={id,el};if(el)el.classList.add("kb")}
 function lcdSel(parent,x,y,w,id,label,list){const d=document.createElement("div");d.className="sel";d.style.left=x+"px";d.style.top=y+"px";
  d.innerHTML=(label?`<div class="lcdl" style="top:-13px;left:2px">${label}</div>`:"")+`<div class="lcd" style="min-width:${w}px"><button aria-label="Previous">◀</button><span></span><button aria-label="Next">▶</button></div>`;parent.appendChild(d);
  const sp=d.querySelector("span"),[pv,nx]=d.querySelectorAll("button");list=list||CH(id);
  const upd=()=>{sp.textContent=list[IX(id)]||""};
  pv.onclick=()=>setIdx(id,IX(id)-1);nx.onclick=()=>setIdx(id,IX(id)+1);
+ const lcd=d.querySelector(".lcd");lcd.addEventListener("pointerenter",()=>setKb(id,null));
+ if(list.length>2){sp.classList.add("dd");sp.title="Click to open the list";sp.onclick=()=>openDD(lcd,list,IX(id),i=>setIdx(id,i))}
  ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return d}
 function mbtn(parent,x,y,text,fn){const b=document.createElement("button");b.className="mbtn";b.textContent=text;Object.assign(b.style,{left:x+"px",top:y+"px"});b.onclick=()=>fn(b);parent.appendChild(b);return b}
 function tbtn(parent,x,y,text,id){const b=mbtn(parent,x,y,text,()=>setBool(id,!ON(id)));const upd=()=>b.classList.toggle("on",ON(id));ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return b}
@@ -305,40 +340,28 @@ function build(d){
   inBar(lcdSel(br,0,0,110,"clipMode","",["CLIP OFF","SOFT CLIP","HARD CLIP"])).title="Output clipper";
   pill(br,"subMono","Sub mono")}
  // --- RUMBLE GENERATOR
- const RU=plate(336,86,866,300,"Rumble engine",1),DB=plate(336,398,866,260,"Duck & bounce",1);
+ const RU=plate(336,86,866,300,"Rumble engine",1),DB=plate(336,398,866,260,"Rumble volume",1);
  {const br=bar(RU,RBL);
-  inBar(lcdSel(br,0,0,140,"rumbleType","Reverb type"));
-  irBtn=mbtn(br,0,0,irName||"Load IR...",()=>send({t:"loadIR"}));inBar(irBtn);irBtn.title="Load your own impulse response (WAV/AIFF)";irBtn.style.maxWidth="120px";
+  const ts=inBar(lcdSel(br,0,0,120,"rumbleType","Reverb type"));
+  ts.title="Room: tight room boom · Hall: long smooth tail that moves · Metal: tuned metal resonances (fixed pitch, follows the Key) · Drop: the tail falls in pitch · Gated: flat block cut short · Reverse: swells into the next kick";
+  inBar(lcdSel(br,0,0,96,"rumbleSat","Saturation",["POST-VERB","PRE-VERB"])).title="Pre-verb: the kick is saturated first, then goes into the reverb (each model keeps its own character). Post-verb: the reverb tail is saturated.";
+  irBtn=mbtn(br,0,0,irName||"Load IR...",()=>send({t:"loadIR"}));inBar(irBtn);irBtn.title="Load your own impulse response (WAV/AIFF)";irBtn.style.maxWidth="110px";
   pill(br,"rumbleInv","Invert").title="Invert the rumble polarity (use it when the phase meter is red)";pill(br,"rumbleOn","On")}
  kRow(RU,["rumbleLevel","rumbleSize","rumbleChar","rumblePre","rumbleDrive","rumbleTone"],60,0,866);
  rumbleScr=screen(RU,20,186,826,100);
- // Duck & Bounce: due gruppi di comandi, oppure la curva disegnata (Draw)
- const dbKnobs=document.createElement("div");dbKnobs.style.cssText="position:absolute;inset:0;pointer-events:none";DB.appendChild(dbKnobs);
- const dbDraw=document.createElement("div");dbDraw.style.cssText="position:absolute;inset:0;pointer-events:none;display:none";DB.appendChild(dbDraw);
- for(const el of [dbKnobs,dbDraw])el.style.pointerEvents="none";
- const grp=(x,w,title)=>{const g=document.createElement("div");g.style.cssText=`position:absolute;left:${x}px;top:0;width:${w}px;height:100%;pointer-events:auto`;
-  g.innerHTML=`<div class="lcdl" style="left:0;right:0;top:46px;text-align:center;font-size:12px;color:#cfc6b4">${title}</div>`;dbKnobs.appendChild(g);return g};
- const gD=grp(0,433,"— DUCK —"),gB=grp(433,433,"— BOUNCE —");
- {const sep=document.createElement("div");sep.style.cssText="position:absolute;left:433px;top:48px;bottom:18px;width:1px;background:#0c0c0d;box-shadow:1px 0 0 #34373c";dbKnobs.appendChild(sep)}
- {const br=bar(gD,{left:"0",right:"0",top:"84px",justifyContent:"center"});inBar(lcdSel(br,0,0,60,"rumbleSync","Release"));inBar(lcdSel(br,0,0,80,"rumbleDuckShape","Shape"))}
- kRow(gD,["rumbleDuck","rumbleDuckAtt","rumbleDuckHold"],124,0,433);
- {const br=bar(gB,{left:"0",right:"0",top:"84px",justifyContent:"center"});inBar(lcdSel(br,0,0,60,"rumblePulse","Pulse"));inBar(lcdSel(br,0,0,90,"rumbleBShape","Shape"))}
- kRow(gB,["rumbleBounce","rumbleSmooth","rumbleSwing","rumbleBDecay"],124,0,433);
- // barra in alto: in modalità Draw mostra anche forme, lunghezza e griglia
+ // volume del rumble: curva disegnata (forme pronte, lunghezza, griglia) + Depth
  const RSH=["DUCK","DUCK + BOUNCE","PUMP 1/8","STUTTER 1/16","GATE","SWELL"];
  {const br=bar(DB,RB);
-  const drawTools=document.createElement("div");drawTools.style.cssText="display:none;gap:12px;align-items:center";br.appendChild(drawTools);
-  {const d2=document.createElement("div");d2.className="sel";d2.innerHTML=`<div class="lcd" style="min-width:130px"><button aria-label="Previous">◀</button><span>${RSH[0]}</span><button aria-label="Next">▶</button></div>`;drawTools.appendChild(inBar(d2));
+  {const d2=document.createElement("div");d2.className="sel";d2.innerHTML=`<div class="lcd" style="min-width:130px"><button aria-label="Previous">◀</button><span class="dd">${RSH[0]}</span><button aria-label="Next">▶</button></div>`;br.appendChild(inBar(d2));
    const sp=d2.querySelector("span"),[pv,nx]=d2.querySelectorAll("button");let k=0;
-   const go=dk=>{k=(k+dk+RSH.length)%RSH.length;sp.textContent=RSH[k];rcEd.set(rShape(k));rcEd.changed(true)};pv.onclick=()=>go(-1);nx.onclick=()=>go(1);d2.title="Starting shapes"}
-  inBar(lcdSel(drawTools,0,0,64,"rumbleDrawLen","",["1 BEAT","2 BEATS","1 BAR"])).title="Length of the drawn curve, starting from each kick";
-  {const d2=document.createElement("div");d2.className="sel";d2.innerHTML=`<div class="lcd" style="min-width:56px"><button aria-label="Previous">◀</button><span>GRID 8</span><button aria-label="Next">▶</button></div>`;drawTools.appendChild(inBar(d2));
+   const go=i=>{k=(i+RSH.length)%RSH.length;sp.textContent=RSH[k];rcEd.set(rShape(k));rcEd.changed(true)};pv.onclick=()=>go(k-1);nx.onclick=()=>go(k+1);
+   sp.onclick=()=>openDD(d2.querySelector(".lcd"),RSH,k,go);d2.title="Starting shapes"}
+  inBar(lcdSel(br,0,0,64,"rumbleDrawLen","",["1 BEAT","2 BEATS","1 BAR"])).title="Length of the curve, starting from each kick";
+  {const d2=document.createElement("div");d2.className="sel";d2.innerHTML=`<div class="lcd" style="min-width:56px"><button aria-label="Previous">◀</button><span>GRID 8</span><button aria-label="Next">▶</button></div>`;br.appendChild(inBar(d2));
    const sp=d2.querySelector("span"),[pv,nx]=d2.querySelectorAll("button");const L=[4,8,16,32];let gi=1;
-   const go=dk=>{gi=(gi+dk+4)%4;rcEd.grid=L[gi];sp.textContent="GRID "+L[gi]};pv.onclick=()=>go(-1);nx.onclick=()=>go(1)}
-  const dp=pill(br,"rumbleDraw","Draw");dp.title="Draw the rumble volume by hand (replaces Duck & Bounce)";
-  const upd=()=>{const on=ON("rumbleDraw");dbKnobs.style.display=on?"none":"";dbDraw.style.display=on?"":"none";drawTools.style.display=on?"flex":"none"};
-  ups.push(ch=>{if(ch==="rumbleDraw"||ch==="*")upd()});setTimeout(upd,0)}
- const rcCanvas=screen(dbDraw,20,52,826,190);rcCanvas.style.pointerEvents="auto";
+   const go=dk=>{gi=(gi+dk+4)%4;rcEd.grid=L[gi];sp.textContent="GRID "+L[gi]};pv.onclick=()=>go(-1);nx.onclick=()=>go(1)}}
+ const rcCanvas=screen(DB,20,52,712,190);
+ knob(DB,"rumbleDuck",752,84);
  rcEd=new CurveEd(rcCanvas,{nodes:rcNodes,send:n=>send({t:"rcurve",nodes:n}),val:y=>Math.round((y+1)*50)+" %",
   time:x=>{const L=[1,2,4][IX("rumbleDrawLen")];return (x*L).toFixed(2)+" beat"},xDiv:()=>[1,2,4][IX("rumbleDrawLen")]*4});
  // --- RESONANCE (pagina propria)
@@ -354,7 +377,7 @@ function build(d){
   d2.innerHTML=`<div class="lcdl" style="top:-13px;left:2px">Shapes</div><div class="lcd" style="min-width:170px"><button aria-label="Previous">◀</button><span>${SHAPES[0]}</span><button aria-label="Next">▶</button></div>`;row2.appendChild(inBar(d2));
   const sp=d2.querySelector("span"),[pv,nx]=d2.querySelectorAll("button");
   const go=k=>{UI.shape=(UI.shape+k+SHAPES.length)%SHAPES.length;sp.textContent=SHAPES[UI.shape];cNodes=shapeNodes(UI.shape);curveChanged(true)};
-  pv.onclick=()=>go(-1);nx.onclick=()=>go(1)}
+  pv.onclick=()=>go(-1);nx.onclick=()=>go(1);sp.classList.add("dd");sp.onclick=()=>openDD(d2.querySelector(".lcd"),SHAPES,UI.shape,i=>go(i-UI.shape))}
  {const d2=document.createElement("div");d2.className="sel";
   d2.innerHTML=`<div class="lcdl" style="top:-13px;left:2px">Grid</div><div class="lcd" style="min-width:70px"><button aria-label="Previous">◀</button><span>8</span><button aria-label="Next">▶</button></div>`;row2.appendChild(inBar(d2));
   const sp=d2.querySelector("span"),[pv,nx]=d2.querySelectorAll("button");const L=["4","8","16","32"];
@@ -399,6 +422,15 @@ function build(d){
  document.getElementById("pbClose").onclick=closeBrowser;
  const pbS=document.getElementById("pbSearch");pbS.addEventListener("input",renderBrowser);pbS.addEventListener("keydown",e=>{e.stopPropagation();if(e.key==="Escape")closeBrowser()});
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&pbOpen)closeBrowser()});
+ // Cmd+Z / Cmd+Shift+Z (Ctrl su Windows), frecce = un passo sul controllo sotto il mouse
+ document.addEventListener("keydown",e=>{
+  const tg=e.target;if(tg&&(tg.tagName==="INPUT"||tg.tagName==="TEXTAREA"))return;
+  const k=e.key.toLowerCase();
+  if((e.metaKey||e.ctrlKey)&&k==="z"){e.preventDefault();send({t:e.shiftKey?"redo":"undo"});return}
+  if((e.metaKey||e.ctrlKey)&&k==="y"){e.preventDefault();send({t:"redo"});return}
+  if(kbT&&PR[kbT.id]&&["arrowup","arrowdown","arrowleft","arrowright"].includes(k)&&!pbOpen&&!ddClose){
+   e.preventDefault();send({t:"nudge",id:kbT.id,d:(k==="arrowup"||k==="arrowright")?1:-1,fine:e.shiftKey});
+   const o=knobs.find(q=>q.id===kbT.id);if(o){o.glow=1;drawKnob(o)}}});
  document.getElementById("pbrowser").addEventListener("pointerdown",e=>e.stopPropagation());
  document.addEventListener("pointerdown",e=>{if(pbOpen&&!document.getElementById("presetLcd").contains(e.target)&&!document.getElementById("dlg").contains(e.target))closeBrowser()});
  // --- tab
@@ -544,15 +576,8 @@ function rShape(k){const N=(x,y,t=0)=>({x,y,t});
   [N(0,-1),N(.08,1),N(.6,1),N(.62,-1),N(1,-1)],
   [N(0,-1,.6),N(1,1)]];return S[k].map(n=>({...n}))}
 // volume teorico del rumble (stessa matematica del plugin) a t secondi dal colpo
-function rumbleGain(t){const beat=60/Math.max(40,bpm);
- if(ON("rumbleDraw")){const L=[1,2,4][IX("rumbleDrawLen")]*beat;return (rcEd.eval(Math.min(1,t/L))+1)/2}
- const D=V("rumbleDuck")/100,att=Math.max(1e-4,V("rumbleDuckAtt")/1000),hold=V("rumbleDuckHold")/1000,T=[.25,.5,1,2][IX("rumbleSync")]*beat,sh=IX("rumbleDuckShape");
- let d;if(t<att)d=1-D*t/att;else if(t<att+hold)d=1-D;else{const u=Math.min(1,(t-att-hold)/T);const dn=[1-u,Math.pow(1-u,1.6),Math.pow(1-u,3.5),Math.sqrt(1-u),1-u*u*(3-2*u)][sh];d=1-D*dn}
- const per=[0,.5,.25,1/6,.125,1/3,.75,.375,1][IX("rumblePulse")];let pg=1;
- if(per>0){const Bo=V("rumbleBounce")/100,sw=V("rumbleSwing")/100*.5,v=((t/beat)/per)%2;const ph=v<1?v:(v<1+sw?1:(v-1-sw)/(1-sw));
-  const bs=IX("rumbleBShape");const dip=bs===1?Math.exp(-6*ph):bs===2?(ph<.5?1:0):bs===3?1-Math.abs(2*ph-1):Math.pow(1-ph,1+4*Bo);
-  pg=1-Bo*(1-V("rumbleBDecay")/100*Math.min(1,t/beat))*dip}
- return d*pg}
+function rumbleGain(t){const beat=60/Math.max(40,bpm),L=[1,2,4][IX("rumbleDrawLen")]*beat,D=V("rumbleDuck")/100;
+ return 1-D*(1-(rcEd.eval(Math.min(1,t/L))+1)/2)}
 
 // ================= schermi delle altre pagine =================
 function drawRumble(tk){const g=rumbleScr.getContext("2d"),W=rumbleScr.width,H=rumbleScr.height;g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);gridLines(g,W,H,16,4);
@@ -569,7 +594,7 @@ function drawRumble(tk){const g=rumbleScr.getContext("2d"),W=rumbleScr.width,H=r
  if(tk<span){g.fillStyle="#7fd3ff";g.fillRect(tk/span*W,top-6,3,H)}
  g.font="20px 'Share Tech Mono'";g.textAlign="left";
  const ty=CH("rumbleType")[IX("rumbleType")]||"";
- g.fillStyle="#a05a4a";g.fillText((IX("rumbleType")===7&&irName?irName.toUpperCase():ty)+"  ·  "+(ON("rumbleDraw")?"DRAW":"DUCK "+CH("rumbleSync")[IX("rumbleSync")]+" · PULSE "+CH("rumblePulse")[IX("rumblePulse")])+"  ·  "+Math.round(bpm)+" BPM",14,28);
+ g.fillStyle="#a05a4a";g.fillText((IX("rumbleType")===6&&irName?irName.toUpperCase():ty)+"  ·  "+(IX("rumbleSat")?"PRE-VERB":"POST-VERB")+"  ·  "+Math.round(bpm)+" BPM",14,28);
  g.fillStyle="rgba(220,214,200,.6)";g.fillRect(14,H-26,16,8);g.fillStyle="#8d8a83";g.fillText("KICK",36,H-16);
  g.fillStyle="rgba(255,90,40,.8)";g.fillRect(100,H-26,16,8);g.fillStyle="#8d8a83";g.fillText("RUMBLE",122,H-16);
  scanlines(g,W,H);
@@ -747,7 +772,7 @@ function frameBody(){
  ledHit.classList.toggle("on",hitE>.4);ledGate.classList.toggle("on",V("gate")>-79.9&&M.g>0.5);ledClip.classList.toggle("on",M.o>.98);
  for(const k of knobs){if(k.glow>0.01){k.glow*=.9;drawKnob(k)}}
  drawArt(now);
- if(curPage===1){drawRumble(tk);if(ON("rumbleDraw"))rcEd.draw(ON("rumbleOn")?tk/([1,2,4][IX("rumbleDrawLen")]*60/Math.max(40,bpm)):-1)}
+ if(curPage===1){drawRumble(tk);rcEd.draw(ON("rumbleOn")?tk/([1,2,4][IX("rumbleDrawLen")]*60/Math.max(40,bpm)):-1)}
  else if(curPage===2){drawKeys()}
  else if(curPage===3){const len=[V("curveLen")/1000,.25,.5,1,2,4][IX("curveSync")];const L=IX("curveSync")?len*60/Math.max(40,bpm):len;drawCurve(ON("curveOn")?tk/L:-1)}
  else if(curPage===4){drawEnv(tk);drawLfo()}

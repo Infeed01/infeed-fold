@@ -94,32 +94,16 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     NormalisableRange<float> rtR (60.0f, 1200.0f, 1.0f); rtR.setSkewForCentre (250.0f);
     p.push_back (std::make_unique<F> (ParameterID { "rumbleTone", 3 }, "Rumble Tone", rtR, 260.0f,
         A().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return hzText (v); })));
-    p.push_back (std::make_unique<F> (ParameterID { "rumbleDuck", 3 }, "Rumble Duck", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 85.0f, pct));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleSync", 3 }, "Rumble Duck Time",
-        StringArray { "1/16", "1/8", "1/4", "1/2" }, 2));
+    p.push_back (std::make_unique<F> (ParameterID { "rumbleDuck", 3 }, "Rumble Depth", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
     {
         StringArray types; for (auto* n : rumbleir::typeNames) types.add (n);
-        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleType", 4 }, "Rumble Type", types, 2));
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleType", 4 }, "Rumble Type", types, rumbleir::Hall));
     }
     p.push_back (std::make_unique<F> (ParameterID { "rumblePre", 4 }, "Rumble Pre-delay", NormalisableRange<float> (0.0f, 250.0f, 0.1f), 0.0f,
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumblePulse", 4 }, "Rumble Pulse",
-        StringArray { "Off", "1/8", "1/16", "1/16T", "1/32", "1/8T", "1/8D", "1/16D", "1/4" }, 2));
-    p.push_back (std::make_unique<F> (ParameterID { "rumbleBounce", 4 }, "Rumble Bounce", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pct));
-    // --- Rumble: carattere del tipo, Duck e Bounce modellabili, curva disegnabile
     p.push_back (std::make_unique<F> (ParameterID { "rumbleChar", 10 }, "Rumble Character", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pct));
-    p.push_back (std::make_unique<F> (ParameterID { "rumbleDuckAtt", 10 }, "Duck Attack", NormalisableRange<float> (0.0f, 50.0f, 0.1f, 0.5f), 1.0f,
-        A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (v, v < 10.0f ? 1 : 0) + " ms"; })));
-    p.push_back (std::make_unique<F> (ParameterID { "rumbleDuckHold", 10 }, "Duck Hold", NormalisableRange<float> (0.0f, 200.0f, 1.0f, 0.5f), 0.0f,
-        A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleDuckShape", 10 }, "Duck Shape",
-        StringArray { "Linear", "Exp", "Fast", "Slow", "S-curve" }, 1));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleBShape", 10 }, "Bounce Shape",
-        StringArray { "Saw", "Exp", "Square", "Triangle" }, 0));
-    p.push_back (std::make_unique<F> (ParameterID { "rumbleSmooth", 10 }, "Bounce Smooth", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, pct));
-    p.push_back (std::make_unique<F> (ParameterID { "rumbleSwing", 10 }, "Bounce Swing", NormalisableRange<float> (0.0f, 75.0f, 0.1f), 0.0f, pct));
-    p.push_back (std::make_unique<F> (ParameterID { "rumbleBDecay", 10 }, "Bounce Decay", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "rumbleDraw", 10 }, "Rumble Draw", false));
+    { StringArray m; for (auto* n : rumbleir::satNames) m.add (n);
+      p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleSat", 11 }, "Rumble Saturation", m, 1)); }
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleDrawLen", 10 }, "Rumble Draw Length",
         StringArray { "1 Beat", "2 Beats", "1 Bar" }, 0));
 
@@ -236,11 +220,11 @@ const std::vector<Preset>& FoldProcessor::presets()
         { "Rectified Hit",     { {"shape",M::Rectify},{"drive",10},{"charA",.8f},{"stageB",1},{"shapeB",M::TriFold},{"driveB",6},{"charB",.3f},{"sub",60} } },
         { "Fuzz Hammer",       { {"shape",M::Fuzz},{"drive",18},{"charA",.4f},{"tail",-40},{"sub",70},{"tone",7000} } },
         { "Rumble Warehouse",  { {"shape",M::Diode},{"drive",16},{"charA",.5f},{"sub",70},{"tone",10000},
-                                 {"rumbleOn",1},{"rumbleLevel",-8},{"rumbleSize",.75f},{"rumbleDrive",14},{"rumbleTone",240},{"rumbleDuck",90},{"rumbleSync",2},
-                                 {"rumbleType",2},{"rumblePulse",2},{"rumbleBounce",55} } },
+                                 {"rumbleOn",1},{"rumbleLevel",-8},{"rumbleSize",.75f},{"rumbleDrive",14},{"rumbleTone",240},{"rumbleDuck",90},
+                                 {"rumbleType",rumbleir::Hall} } },
         { "Rolling Bunker",    { {"shape",M::SineFold},{"drive",14},{"charA",.4f},{"sub",70},{"tone",9000},
-                                 {"rumbleOn",1},{"rumbleLevel",-6},{"rumbleSize",.8f},{"rumbleDrive",18},{"rumbleTone",200},{"rumbleDuck",95},{"rumbleSync",1},
-                                 {"rumbleType",6},{"rumblePulse",2},{"rumbleBounce",75},{"rumblePre",20} } },
+                                 {"rumbleOn",1},{"rumbleLevel",-6},{"rumbleSize",.8f},{"rumbleDrive",18},{"rumbleTone",200},{"rumbleDuck",95},
+                                 {"rumbleType",rumbleir::Room},{"rumblePre",20} } },
         { "Tuned Steel (F)",   { {"shape",M::Laser},{"drive",14},{"charA",.4f},{"sub",70},
                                  {"resoOn",1},{"resoKey",5},{"resoOct",1},{"resoChord",1},{"resoAmount",40},{"resoDecay",700},{"resoDamp",40} } },
         { "Shaped Hit",        { {"shape",M::SineFold},{"drive",10},{"charA",.4f},{"sub",70},{"curveOn",1},{"curveLen",350},{"curveDepth",60} }, 3 },
@@ -785,6 +769,12 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         for (int i = 0; i < len; ++i) d[i] *= preGain[(size_t) i];
     }
 
+    // Metal Lock suona sulla Key scelta nella pagina Resonance (ottava 4)
+    {
+        const float hz = 261.6256f * std::exp2 ((float) juce::jlimit (0, 11, (int) param ("resoKey")) / 12.0f);
+        for (auto& st : stA) st.lockWant = hz;
+        for (auto& st : stB) st.lockWant = hz;
+    }
     // ---- distorsione (stadio A, poi B), in oversampling
     auto* os = oversamplers[(size_t) currentOs].get();
     auto work = os ? os->processSamplesUp (highBlock) : highBlock;
@@ -894,45 +884,20 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             float m = 0.0f; for (int ch = 0; ch < nch; ++ch) m += highBuf.getSample (ch, i);
             rumbleIn[(size_t) i] = m / (float) nch;
         }
-        static const float beats[] = { 0.25f, 0.5f, 1.0f, 2.0f };
-        const int type = (int) param ("rumbleType"); const float size = param ("rumbleSize");
+        const int type = juce::jlimit (0, rumbleir::numTypes - 1, (int) param ("rumbleType")); const float size = param ("rumbleSize");
         const float rch = param ("rumbleChar") * 0.01f;
         irTypeWanted = type; irSizeWanted = size; irCharWanted = rch;
-        if (type != 0 && (type != irTypeLoaded.load() || (type != rumbleir::userType && (std::abs (size - irSizeLoaded.load()) > 0.02f
-                                                                                         || std::abs (rch - irCharLoaded.load()) > 0.02f))))
+        if (rumbleir::usesIR (type) && (type != irTypeLoaded.load() || (type != rumbleir::userType && (std::abs (size - irSizeLoaded.load()) > 0.02f
+                                                                                                       || std::abs (rch - irCharLoaded.load()) > 0.02f))))
             triggerAsyncUpdate();
 
-        // fase del palleggio: dal transport di Ableton se suona, altrimenti dall'ultimo colpo
-        static const double pulseBeats[] = { 0.0, 0.5, 0.25, 1.0 / 6.0, 0.125, 1.0 / 3.0, 0.75, 0.375, 1.0 };
-        const int pIdx = juce::jlimit (0, 8, (int) param ("rumblePulse"));
-        const double swing = param ("rumbleSwing") * 0.01 * 0.5;   // 75% = il secondo impulso arriva a 3/8 del passo dopo
-        const float* phasePtr = nullptr;
-        if (pIdx > 0)
+        RumbleEngine::Settings rs;
+        rs.type = type; rs.size = size; rs.character = rch; rs.preMs = param ("rumblePre"); rs.driveDb = param ("rumbleDrive");
+        rs.tone = param ("rumbleTone"); rs.depth = param ("rumbleDuck") * 0.01f; rs.level = juce::Decibels::decibelsToGain (param ("rumbleLevel"));
+        rs.satPre = (int) param ("rumbleSat") == 1;
+        rs.keyHz = 32.7032f * std::exp2 ((float) juce::jlimit (0, 11, (int) param ("resoKey")) / 12.0f);   // Key, ottava 1
         {
-            const double per = pulseBeats[pIdx], bps = hostBpm / 60.0;
-            for (int i = 0; i < len; ++i)
-            {
-                const double beats = hostPlaying ? blockPpq + (double) i / sr * bps : (double) ageForRumble[i] / sr * bps;
-                // swing: gli impulsi a coppie, il secondo spostato in avanti
-                double v = std::fmod (beats / per, 2.0); if (v < 0) v += 2.0;
-                double ph;
-                if (v < 1.0) ph = v;
-                else if (v < 1.0 + swing) ph = 1.0;        // il primo impulso si allunga fino al secondo
-                else ph = (v - 1.0 - swing) / (1.0 - swing);
-                pulsePhase[(size_t) i] = (float) juce::jlimit (0.0, 1.0, ph);
-            }
-            phasePtr = pulsePhase.data();
-        }
-        RumbleEngine::Settings rs { type, size, param ("rumblePre"), param ("rumbleDrive"), param ("rumbleTone"), param ("rumbleDuck") * 0.01f,
-                                    beats[juce::jlimit (0, 3, (int) param ("rumbleSync"))] * 60.0f / (float) hostBpm,
-                                    juce::Decibels::decibelsToGain (param ("rumbleLevel")), param ("rumbleBounce") * 0.01f, phasePtr };
-        rs.duckAttS = param ("rumbleDuckAtt") * 0.001f; rs.duckHoldS = param ("rumbleDuckHold") * 0.001f;
-        rs.duckShape = (int) param ("rumbleDuckShape"); rs.bounceShape = (int) param ("rumbleBShape");
-        rs.smooth = 0.3f * std::pow (0.01f, param ("rumbleSmooth") * 0.01f);
-        rs.bounceDecay = param ("rumbleBDecay") * 0.01f; rs.beatS = (float) (60.0 / hostBpm);
-        if (param ("rumbleDraw") > 0.5f)
-        {
-            // modalità Draw: il volume del rumble segue la curva disegnata, dal colpo in poi
+            // il volume del rumble segue la curva disegnata, dal colpo in poi
             static const double lenBeats[] = { 1.0, 2.0, 4.0 };
             const double lenS = lenBeats[juce::jlimit (0, 2, (int) param ("rumbleDrawLen"))] * 60.0 / hostBpm;
             const auto& L = rcLut[(size_t) rcIndex.load()];
@@ -1021,13 +986,13 @@ void FoldProcessor::timerCallback()
 void FoldProcessor::loadIRNow()
 {
     const int type = irTypeWanted.load(); const float size = irSizeWanted.load(), chr = irCharWanted.load();
-    if (type == 0) return;
+    if (! rumbleir::usesIR (type)) return;
     if (type == rumbleir::userType)
     {
         juce::String path; { const juce::ScopedLock sl (irLock); path = irPath; }
         juce::File f (path);
         if (path.isNotEmpty() && f.existsAsFile()) rumble.loadFile (f);
-        else rumble.loadGenerated (2, size, chr);   // nessuna IR scelta: Warehouse
+        else rumble.loadGenerated (rumbleir::Room, size, chr);   // nessuna IR scelta: Room
     }
     else rumble.loadGenerated (type, size, chr);
     irTypeLoaded = type; irSizeLoaded = size; irCharLoaded = chr;

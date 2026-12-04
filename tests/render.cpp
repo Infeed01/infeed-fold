@@ -60,8 +60,8 @@ int main()
 
     run ("rumble_on", [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "out", 0); });
     for (int t = 0; t < 7; ++t)
-        run ("rumble_type" + std::to_string (t), [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "rumbleType", (float) t); setP (p, "rumblePulse", 0); setP (p, "out", 0); });
-    run ("rumble_pulse16", [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "rumbleType", 6); setP (p, "rumblePulse", 2); setP (p, "rumbleBounce", 90); setP (p, "out", 0); });
+        run ("rumble_type" + std::to_string (t), [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "rumbleType", (float) t); setP (p, "out", 0); });
+    run ("rumble_prevverb", [&] (FoldProcessor& p) { setP (p, "rumbleOn", 1); setP (p, "rumbleType", 2); setP (p, "rumbleSat", 1); setP (p, "out", 0); });
     run ("reso_F_minor", [&] (FoldProcessor& p) { setP (p, "resoOn", 1); setP (p, "resoChord", 3); setP (p, "resoAmount", 100); setP (p, "resoDecay", 4000); setP (p, "resoDamp", 0); setP (p, "out", 0); });
     run ("curve_ramp", [&] (FoldProcessor& p) { setP (p, "curveOn", 1); p.setCurve (curve::shape (1)); setP (p, "out", 0); });
     for (int d = 0; d < 4; ++d)
