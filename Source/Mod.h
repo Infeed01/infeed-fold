@@ -5,8 +5,8 @@
 // Modulatori di INFEED FOLD: Envelope (parte a ogni colpo) e LFO.
 namespace mod
 {
-    enum Dest { DriveA = 0, CharA, Bias, DriveB, CharB, Tone, Mix, NumDest };
-    inline const char* const destNames[] = { "Drive A", "Character A", "Bias", "Drive B", "Character B", "Tone", "Mix" };
+    enum Dest { DriveA = 0, CharA, Bias, DriveB, CharB, Tone, Mix, Pitch, NumDest };
+    inline const char* const destNames[] = { "Drive A", "Character A", "Bias", "Drive B", "Character B", "Tone", "Mix", "Pitch" };
 
     // Envelope AHDS: a ogni colpo sale (Attack), resta (Hold), scende (Decay) fino al Sustain e resta lì fino al colpo dopo.
     struct Envelope

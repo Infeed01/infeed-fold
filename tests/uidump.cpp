@@ -48,6 +48,49 @@ int main()
         const bool del = p.deleteUserPreset (before);
         fprintf (stderr, "  delete=%d programs=%d current=%d\n", del, p.getNumPrograms(), p.getCurrentProgram());
     }
+    // Punch Pitch: con pitch 0 il Re-pitch deve dare lo stesso suono, solo ritardato della latenza aggiunta
+    {
+        auto run = [&] (bool on, int mode, int pos, float semis, std::vector<float>& outL, int& lat)
+        {
+            FoldProcessor q; q.setCurrentProgram (1); q.prepareToPlay (sr, B);
+            auto setp = [&] (const char* id, float v) { auto* r = q.apvts.getParameter (id); r->setValueNotifyingHost (r->convertTo0to1 (v)); };
+            setp ("pitchOn", on ? 1.0f : 0.0f); setp ("pitchMode", (float) mode); setp ("pitchPos", (float) pos); setp ("pitchSemi", semis);
+            juce::AudioBuffer<float> b3 (2, B); double ph3 = 0; const int per = (int) (sr * 0.4);
+            outL.clear();
+            for (int s = 0; s < per * 4; s += B)
+            {
+                for (int i = 0; i < B; ++i)
+                {
+                    const int kk = (s + i) % per; const double t = kk / sr; if (kk == 0) ph3 = 0;
+                    const double f = 45 + 150 * std::exp (-t * 30); ph3 += 2 * M_PI * f / sr;
+                    const float v = (float) (0.8 * std::sin (ph3) * std::exp (-t * 3.0));
+                    b3.setSample (0, i, v); b3.setSample (1, i, v);
+                }
+                q.processBlock (b3, m);
+                for (int i = 0; i < B; ++i) outL.push_back (b3.getSample (0, i));
+            }
+            lat = q.getLatencySamples();
+        };
+        std::vector<float> ref, o; int lr = 0, lo = 0;
+        run (false, 0, 0, 0, ref, lr);
+        juce::File ("/tmp/pp_ref.raw").replaceWithData (ref.data(), ref.size() * sizeof (float));
+        for (auto [mode, pos, semis, name] : std::vector<std::tuple<int,int,float,const char*>> {
+                 {0,0,0.0f,"re-pitch pre 0st"}, {0,1,0.0f,"re-pitch post 0st"}, {0,0,7.0f,"re-pitch pre +7"}, {0,1,-7.0f,"re-pitch post -7"},
+                 {0,0,12.0f,"re-pitch pre +12"}, {1,0,5.0f,"freq shift pre +5"}, {1,1,-12.0f,"freq shift post -12"} })
+        {
+            run (true, mode, pos, semis, o, lo);
+            const int d = lo - lr; double err = 0, en = 0, peak = 0; bool finite = true;
+            for (size_t i = (size_t) d + 2000; i < ref.size(); ++i)
+            {
+                const double a = ref[i - (size_t) d], b = o[i];
+                if (! std::isfinite (b)) finite = false;
+                err += (a - b) * (a - b); en += a * a; peak = std::max (peak, std::abs (b));
+            }
+            { juce::String fn = juce::String ("/tmp/pp_") + juce::String (name).replaceCharacters (" +-", "_pm") + ".raw";
+              juce::File (fn).replaceWithData (o.data() + d, (o.size() - (size_t) d) * sizeof (float)); }
+            fprintf (stderr, "  %-20s latency +%d, diff %.1f dB, peak %.2f, finite %d\n", name, d, 10 * std::log10 (err / en + 1e-30), peak, (int) finite);
+        }
+    }
     // conteggio colpi su kick lunghi e saturati (8 colpi a 150 BPM)
     {
         FoldProcessor q; q.prepareToPlay (sr, B); juce::AudioBuffer<float> b2 (2, B); double ph2 = 0; const int per = (int) (sr * 0.4);

@@ -93,6 +93,29 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 #dlg .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
 #dlg .row button{all:unset;cursor:pointer;font:600 12px Oswald;letter-spacing:.06em;text-transform:uppercase;color:#d8d2c4;padding:6px 14px;border-radius:6px;background:linear-gradient(#3a3d42,#232528);border:1px solid #0c0c0d}
 #dlg .row button.go{color:#fff;background:linear-gradient(#5a1510,#3a0d0a)}
+#pName{cursor:pointer}
+#pbrowser{position:absolute;left:330px;top:80px;width:880px;height:584px;z-index:35;display:none;border-radius:14px;
+ background:linear-gradient(160deg,rgba(36,38,42,.97),rgba(20,21,23,.98));box-shadow:0 14px 40px #000,inset 0 1px 0 #44474d,inset 0 0 0 1px #0c0c0d}
+#pbrowser.on{display:block}
+#pbrowser .ph{position:absolute;left:0;right:0;top:0;height:58px;display:flex;align-items:center;gap:14px;padding:0 18px;border-bottom:1px solid #0c0c0d;box-shadow:0 1px 0 #34373c}
+#pbrowser .ph h4{margin:0;font:900 22px "Big Shoulders Stencil Display",Impact;letter-spacing:.08em;color:#cfc6b4;text-transform:uppercase;flex:1}
+#pbrowser .ph input{width:260px;font:14px "Share Tech Mono";color:#ff8a6a;background:#120605;border:1px solid #000;border-radius:5px;padding:6px 10px;outline:none;box-shadow:inset 0 0 10px rgba(255,40,20,.2)}
+#pbrowser .ph button{all:unset;cursor:pointer;font:600 13px Oswald;color:#bdb7aa;padding:4px 10px;border-radius:5px;background:#26282c;border:1px solid #0c0c0d}
+#pbrowser .banks{position:absolute;left:0;top:58px;bottom:0;width:210px;padding:12px 10px;overflow:auto;border-right:1px solid #0c0c0d}
+#pbrowser .bank{display:flex;justify-content:space-between;padding:8px 10px;margin-bottom:4px;border-radius:6px;cursor:pointer;font:600 13px Oswald;letter-spacing:.06em;text-transform:uppercase;color:#bdb7aa}
+#pbrowser .bank:hover{background:#26282c}
+#pbrowser .bank.on{background:linear-gradient(#5a1510,#3a0d0a);color:#fff}
+#pbrowser .bank i{font-style:normal;font:12px "Share Tech Mono";color:#8d8a83}
+#pbrowser .list{position:absolute;left:211px;right:0;top:58px;bottom:0;padding:12px 14px;overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;align-content:start}
+#pbrowser .pre{padding:7px 10px;border-radius:5px;cursor:pointer;font:14px "Share Tech Mono";color:#d8d2c4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pbrowser .pre:hover{background:#2c1310;color:#ffb39f}
+#pbrowser .pre.cur{color:#ff5a3a;text-shadow:0 0 8px rgba(255,60,30,.8);background:#1a0807}
+#pbrowser .pre small{color:#7a3a30;margin-right:6px}
+#pbrowser .empty{grid-column:1/3;padding:40px 10px;font:13px "Share Tech Mono";color:#8d8a83;text-align:center;line-height:1.6}
+#dlg select{width:100%;margin-top:10px;font:14px "Share Tech Mono";color:#ffb39f;background:#120605;border:1px solid #000;border-radius:5px;padding:7px 8px;outline:none;-webkit-appearance:none;appearance:none}
+#dlg .bankrow{display:none}
+#dlg.save .bankrow{display:block}
+#dlg #dlgNew{margin-top:8px;display:none}
 #perf{font:11px "Share Tech Mono";color:#6c6a65;align-self:flex-end;margin-bottom:14px;white-space:nowrap}
 #loading{position:absolute;inset:0;display:grid;place-items:center;font:14px "Share Tech Mono";color:#7a3a30;z-index:30;background:#121314}
 </style>
@@ -121,7 +144,8 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
   <img class="inlogo" src="logo.webp" alt="INFEED">
 </div>
 <canvas id="fx"></canvas>
-<div id="dlg"><div class="box"><h4 id="dlgT">Save preset</h4><input id="dlgIn" maxlength="60" spellcheck="false"><p id="dlgP"></p><div class="row"><button id="dlgNo">Cancel</button><button class="go" id="dlgOk">Save</button></div></div></div>
+<div id="pbrowser"><div class="ph"><h4>Presets</h4><input id="pbSearch" placeholder="Search…" spellcheck="false"><button id="pbClose" aria-label="Close">✕</button></div><div class="banks" id="pbBanks"></div><div class="list" id="pbList"></div></div>
+<div id="dlg"><div class="box"><h4 id="dlgT">Save preset</h4><input id="dlgIn" maxlength="60" spellcheck="false"><div class="bankrow"><select id="dlgBank"></select><input id="dlgNew" maxlength="40" placeholder="New bank name" spellcheck="false"></div><p id="dlgP"></p><div class="row"><button id="dlgNo">Cancel</button><button class="go" id="dlgOk">Save</button></div></div></div>
 <div id="loading">FORGE KICK · warming up…</div>
 </div>
 
@@ -163,11 +187,11 @@ function chain(x){const g=Math.pow(10,V("drive")/20),gB=Math.pow(10,V("driveB")/
 
 // ================= helper grafici =================
 const LABEL={drive:"Drive",charA:"Character",bias:"Bias",driveB:"Drive",charB:"Character",transient:"Transient",tail:"Tail drive",focusFreq:"Focus",
- focusGain:"Focus dB",gate:"Gate",sub:"Sub keep",subGain:"Sub level",highGain:"High level",tone:"Tone",mix:"Mix",out:"Output",
+ focusGain:"Focus dB",gate:"Gate",pitchSemi:"Pitch",pitchGlide:"Glide",pitchMix:"Mix",sub:"Sub keep",subGain:"Sub level",highGain:"High level",tone:"Tone",mix:"Mix",out:"Output",
  rumbleLevel:"Level",rumbleSize:"Size",rumblePre:"Pre-delay",rumbleDrive:"Drive",rumbleTone:"Tone",rumbleDuck:"Duck",rumbleBounce:"Bounce",
  resoAmount:"Amount",resoDecay:"Decay",resoDamp:"Damp",curveDepth:"Depth",curveLen:"Length",envAtt:"Attack",envHold:"Hold",envDec:"Decay",envSus:"Sustain",
  envDepth:"Depth",lfoRate:"Rate",lfoPhase:"Phase",lfoDepth:"Depth"};
-const BI=new Set(["bias","transient","tail","focusGain","out","curveDepth","envDepth","lfoDepth"]);
+const BI=new Set(["bias","transient","tail","focusGain","out","curveDepth","envDepth","lfoDepth","pitchSemi"]);
 const pages=[],knobs=[];let curPage=0;
 function plate(x,y,w,h,title,pg){const d=document.createElement("div");d.className="plate";Object.assign(d.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px"});
  d.innerHTML=`<h3>${title}</h3><i class="rv" style="left:8px"></i><i class="rv" style="right:8px"></i>`;pages[pg].appendChild(d);return d}
@@ -234,17 +258,20 @@ const NOTES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"],CIV=[[0],[0,7
 const SHAPES=["FLAT","RISE (DIRTY TAIL)","FALL (DIRTY HIT)","BODY","PUNCH + TAIL","BOUNCE","STEPS","FINAL BLAST"];
 function build(d){
  for(const p of d.params)PR[p.id]=p;
- setPresets(d.presets,d.nFactory);program=d.program;irName=d.ir||"";
+ setPresets(d.presets,d.nFactory,d.banks,d.bankList);program=d.program;irName=d.ir||"";
  if(d.curve)cNodes=d.curve.map(a=>({x:a[0],y:a[1],t:a[2]}));
  if(d.version)document.getElementById("ver").textContent="v"+d.version;
  DESTS=CH("curveDest");
  const plates=document.getElementById("plates");
  for(let i=0;i<4;i++){const e=document.createElement("div");e.className="page"+(i?"":" on");plates.appendChild(e);pages.push(e)}
  // --- DISTORTION
- const A=plate(336,86,520,190,"Stage A",0),B=plate(868,86,334,190,"Stage B",0),PRE=plate(336,288,866,178,"Pre-distortion",0),OUT=plate(336,478,866,180,"Sub & output",0);
+ const A=plate(336,86,520,190,"Stage A",0),B=plate(868,86,334,190,"Stage B",0),PRE=plate(336,288,520,178,"Pre-distortion",0),PP=plate(868,288,334,178,"Punch pitch",0),OUT=plate(336,478,866,180,"Sub & output",0);
  knob(A,"drive",40,54);knob(A,"charA",148,54);knob(A,"bias",256,54);
  knob(B,"driveB",56,54);knob(B,"charB",184,54);
- ["transient","tail","focusFreq","focusGain","gate"].forEach((id,i)=>knob(PRE,id,40+i*164,44));
+ ["transient","tail","focusFreq","focusGain","gate"].forEach((id,i)=>knob(PRE,id,12+i*100,44));
+ ["pitchSemi","pitchGlide","pitchMix"].forEach((id,i)=>knob(PP,id,4+i*92,44));
+ lcdSel(PP,150,10,70,"pitchMode","",["RE-PITCH","FREQ SH"]).title="Re-pitch: replays the punch faster/slower (adds a small compensated latency). Freq shift: metallic, no latency.";
+ addSwitch(PP,286,8,"pitchOn","On");addSwitch(PP,286,100,"pitchPos","Post");
  ["sub","subGain","highGain","tone","mix","out"].forEach((id,i)=>knob(OUT,id,26+i*140,44));
  lcdSel(A,358,46,150,"shape");
  lcdSel(B,112,10,112,"shapeB");
@@ -303,11 +330,24 @@ function build(d){
  const pN=document.getElementById("pName"),pDel=document.getElementById("pDel");
  const pUpd=()=>{pN.textContent=PRESETS[program]||"";pDel.style.display=program>=NFACT?"":"none"};
  document.getElementById("pSave").onclick=()=>{const cur=program>=NFACT?RAWP[program]:"";
-  ask("Save preset","Your presets are saved in Music › INFEED › FORGE KICK › Presets. Same name = overwrite.",cur,"Save",name=>{if(name.trim())send({t:"savePreset",name:name.trim()})},true)};
+  const sel=document.getElementById("dlgBank"),nb=document.getElementById("dlgNew");sel.innerHTML="";
+  for(const b of BANKLIST.filter(b=>b!=="Factory")){const o=document.createElement("option");o.value=b;o.textContent="Bank: "+b;sel.appendChild(o)}
+  const o=document.createElement("option");o.value="__new";o.textContent="+ New bank…";sel.appendChild(o);
+  sel.value=program>=NFACT?PBANK[program]:"User";nb.value="";nb.style.display="none";sel.onchange=()=>{nb.style.display=sel.value==="__new"?"block":"none";if(sel.value==="__new")nb.focus()};
+  nb.onkeydown=e=>{e.stopPropagation();if(e.key==="Enter")document.getElementById("dlgOk").click()};
+  document.getElementById("dlg").classList.add("save");
+  ask("Save preset","Saved in Music › INFEED › FORGE KICK › Presets › (bank). Same name in the same bank = overwrite.",cur,"Save",name=>{
+   const bank=sel.value==="__new"?nb.value.trim():sel.value;if(name.trim())send({t:"savePreset",name:name.trim(),bank})},true)};
  pDel.onclick=()=>{if(program<NFACT)return;const i=program;ask("Delete preset","Delete “"+RAWP[i]+"”? It goes to the Trash.",null,"Delete",()=>send({t:"deletePreset",i}),false)};
  document.getElementById("pPrev").onclick=()=>{program=(program+PRESETS.length-1)%PRESETS.length;pUpd();send({t:"program",i:program})};
  document.getElementById("pNext").onclick=()=>{program=(program+1)%PRESETS.length;pUpd();send({t:"program",i:program})};
  ups.push(ch=>{if(ch==="program"||ch==="*")pUpd()});pUpd();
+ pN.title="Click to browse presets";pN.addEventListener("click",()=>pbOpen?closeBrowser():openBrowser());
+ document.getElementById("pbClose").onclick=closeBrowser;
+ const pbS=document.getElementById("pbSearch");pbS.addEventListener("input",renderBrowser);pbS.addEventListener("keydown",e=>{e.stopPropagation();if(e.key==="Escape")closeBrowser()});
+ document.addEventListener("keydown",e=>{if(e.key==="Escape"&&pbOpen)closeBrowser()});
+ document.getElementById("pbrowser").addEventListener("pointerdown",e=>e.stopPropagation());
+ document.addEventListener("pointerdown",e=>{if(pbOpen&&!document.getElementById("presetLcd").contains(e.target)&&!document.getElementById("dlg").contains(e.target))closeBrowser()});
  // --- tab
  const showPage=(i,tell)=>{curPage=i;document.querySelectorAll(".tab").forEach((x,j)=>x.classList.toggle("on",j===i));pages.forEach((p,j)=>p.classList.toggle("on",j===i));artFade=0;if(tell)send({t:"page",i})};
  document.querySelectorAll(".tab").forEach((t,i)=>t.addEventListener("click",()=>showPage(i,true)));
@@ -315,12 +355,25 @@ function build(d){
  document.getElementById("loading").remove();
  built=true;
 }
-let built=false,RAWP=[];
-function setPresets(list,nf){RAWP=list;NFACT=nf||list.length;PRESETS=list.map((s,i)=>(i>=NFACT?"★ ":"")+s.toUpperCase())}
+let built=false,RAWP=[],PBANK=[],BANKLIST=["Factory"];
+function setPresets(list,nf,banks,bl){RAWP=list;NFACT=nf||list.length;PBANK=banks||list.map((_,i)=>i<NFACT?"Factory":"User");if(bl)BANKLIST=bl;
+ PRESETS=list.map((s,i)=>(i>=NFACT?"★ ":"")+s.toUpperCase());if(pbOpen)renderBrowser()}
+// ---------- browser dei preset (bank a sinistra, preset a destra)
+let pbOpen=false,pbBank="Factory";
+function openBrowser(){pbBank=PBANK[program]||"Factory";pbOpen=true;document.getElementById("pbSearch").value="";send({t:"rescan"});renderBrowser();document.getElementById("pbrowser").classList.add("on")}
+function closeBrowser(){pbOpen=false;document.getElementById("pbrowser").classList.remove("on")}
+function renderBrowser(){const q=document.getElementById("pbSearch").value.trim().toLowerCase();
+ const bEl=document.getElementById("pbBanks");bEl.innerHTML="";
+ for(const b of BANKLIST){const n=PBANK.filter(x=>x===b).length;const d=document.createElement("div");d.className="bank"+(b===pbBank&&!q?" on":"");d.innerHTML=`<span></span><i>${n}</i>`;d.firstChild.textContent=b;d.onclick=()=>{pbBank=b;document.getElementById("pbSearch").value="";renderBrowser()};bEl.appendChild(d)}
+ const lEl=document.getElementById("pbList");lEl.innerHTML="";
+ const idx=RAWP.map((_,i)=>i).filter(i=>q?RAWP[i].toLowerCase().includes(q):PBANK[i]===pbBank);
+ if(!idx.length){const e=document.createElement("div");e.className="empty";e.textContent=q?"No presets found.":"This bank is empty. Use SAVE to put a preset here, or drop .fkpreset files into Music › INFEED › FORGE KICK › Presets › "+pbBank+".";lEl.appendChild(e);return}
+ for(const i of idx){const d=document.createElement("div");d.className="pre"+(i===program?" cur":"");if(q){const sm=document.createElement("small");sm.textContent=PBANK[i].toUpperCase()+" ›";d.appendChild(sm)}
+  d.appendChild(document.createTextNode(RAWP[i].toUpperCase()));d.title=RAWP[i];d.onclick=()=>{program=i;send({t:"program",i});refresh("program");closeBrowser()};lEl.appendChild(d)}}
 function ask(title,info,value,okText,fn,withInput){const dlg=document.getElementById("dlg"),inp=document.getElementById("dlgIn");
  document.getElementById("dlgT").textContent=title;document.getElementById("dlgP").textContent=info;document.getElementById("dlgOk").textContent=okText;
  inp.style.display=withInput?"":"none";inp.value=value||"";dlg.classList.add("on");if(withInput){inp.focus();inp.select()}
- const close=ok=>{dlg.classList.remove("on");document.getElementById("dlgOk").onclick=document.getElementById("dlgNo").onclick=null;inp.onkeydown=null;if(ok)fn(inp.value)};
+ const close=ok=>{dlg.classList.remove("on");setTimeout(()=>dlg.classList.remove("save"),0);document.getElementById("dlgOk").onclick=document.getElementById("dlgNo").onclick=null;inp.onkeydown=null;if(ok)fn(inp.value)};
  document.getElementById("dlgOk").onclick=()=>close(true);document.getElementById("dlgNo").onclick=()=>close(false);
  inp.onkeydown=e=>{e.stopPropagation();if(e.key==="Enter")close(true);else if(e.key==="Escape")close(false)}}
 
@@ -365,7 +418,7 @@ function setupCurveEditor(){
  curveScr.addEventListener("dblclick",e=>{const p=mpos(e),n=nodeAt(p);if(n>0&&n<cNodes.length-1){cNodes.splice(n,1);curveChanged(true);return}const h=handleAt(p);if(h>=0){cNodes[h].t=0;curveChanged(true)}});
 }
 const handlePos=i=>{const a=cNodes[i],b=cNodes[i+1];return toS((a.x+b.x)/2,a.y+(b.y-a.y)*bend(.5,a.t))};
-function valText(y){const v=y*V("curveDepth")/100,d=IX("curveDest"),sg=v>0.0005?"+":"";if(d===0||d===3)return sg+(v*24).toFixed(1)+" dB";if(d===5)return sg+(v*4).toFixed(1)+" oct";return sg+Math.round(v*100)+" %"}
+function valText(y){const v=y*V("curveDepth")/100,d=IX("curveDest"),sg=v>0.0005?"+":"";if(d===0||d===3)return sg+(v*24).toFixed(1)+" dB";if(d===5)return sg+(v*4).toFixed(1)+" oct";if(d===7)return sg+(v*12).toFixed(1)+" st";return sg+Math.round(v*100)+" %"}
 function timeText(x){const b=[0,.25,.5,1,2,4][IX("curveSync")];return IX("curveSync")===0?Math.round(x*V("curveLen"))+" ms":(x*b*4).toFixed(2)+" st"}
 function drawCurve(pos){const g=curveScr.getContext("2d"),W=cW(),H=cH();g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);
  const G=gridN(),x0=CP.l,x1=W-CP.r,y0=CP.t,y1=H-CP.b;
@@ -527,7 +580,7 @@ function onTick(d){
   if(lastHits<0)lastHits=M.h;
   else if(M.h!==lastHits){lastHits=M.h;if(!ON("bypass")){hitE=1;const drv=V("drive")/48;shake=Math.min(1,.25+drv*.9);if(!reduce)burst(Math.round(8+drv*40))}}}
  if(d.sc){scope=d.sc.map(v=>v/1000);scopeRate=d.sr||3000}
- if(d.presets)setPresets(d.presets,d.nFactory);
+ if(d.presets)setPresets(d.presets,d.nFactory,d.banks,d.bankList);
  if(d.pr!==undefined||d.presets){if(d.pr!==undefined)program=d.pr;refresh("program")}
  if(d.cv&&!cBusy&&performance.now()-lastLocalCurve>400)cNodes=d.cv.map(a=>({x:a[0],y:a[1],t:a[2]}));
  if(d.ir!==undefined){irName=d.ir;if(irBtn)irBtn.textContent=irName||"Load IR..."}}

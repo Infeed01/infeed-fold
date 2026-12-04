@@ -4,6 +4,7 @@
 #include <array>
 #include "Shaper.h"
 #include "Specials.h"
+#include "Pitch.h"
 #include "Curve.h"
 #include "Mod.h"
 
@@ -46,7 +47,9 @@ public:
     void rescanUserPresets();
     int numFactoryPresets() const { return (int) presets().size(); }
     bool isUserPreset (int i) const { return i >= numFactoryPresets() && i < numFactoryPresets() + (int) userPresets.size(); }
-    bool saveUserPreset (const juce::String& name);   // salva lo stato attuale e lo seleziona
+    bool saveUserPreset (const juce::String& name, const juce::String& bank = {});   // salva lo stato attuale e lo seleziona
+    juce::String getProgramBank (int i) const;       // "Factory" o il nome della cartella
+    juce::StringArray getUserBanks() const { return userBanks; }
     bool deleteUserPreset (int index);
     std::atomic<int> presetListVersion { 0 };
     std::atomic<int> uiPage { 0 };                    // pagina aperta nell'interfaccia (salvata col progetto)
@@ -87,7 +90,16 @@ private:
     std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 4> oversamplers;
     int currentOs = -1, latency = 0, currentProgram = 0;
     int scopeDecim = 1, scopeCount = 0;
+    // Punch Pitch
+    pitch::PunchPitch punchPitch;
+    HitDetector pitchHit;                       // colpi sull'ingresso non ritardato (Re-pitch prima della distorsione)
+    std::vector<juce::uint8> hitFlags, preHitFlags;
+    std::vector<int> rumbleAge;
+    std::vector<float> pitchMod;
+    int osLatency = 0, pitchLookahead = 0, preLat = 0, postLat = 0, pitchKey = -1, ageD = 1 << 30;
+    void updatePitchRouting();
     juce::Array<juce::File> userPresets;
+    juce::StringArray userBanks;
     juce::ValueTree stateForPreset();
     void applyPresetState (const juce::ValueTree& vt, bool keepIr);
     juce::SpinLock lutWriteLock;
@@ -98,7 +110,7 @@ private:
     juce::dsp::StateVariableTPTFilter<float> tone;
     juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> focus;
     float focusFreqSet = -1.0f, focusGainSet = -100.0f;
-    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> dryDelay { 2048 }, lowDelay { 2048 };
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> dryDelay { 8192 }, lowDelay { 8192 };
 
     juce::AudioBuffer<float> dryBuf, lowBuf, highBuf;
     std::vector<float> preGain, driveMod, rumbleIn, rumbleOut;
@@ -107,7 +119,7 @@ private:
     std::array<std::vector<float>, mod::NumDest> modBuf;
     mod::Envelope env; mod::Lfo lfo;
     juce::AudioBuffer<float> rawBuf;
-    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> rawDelay { 2048 };
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> rawDelay { 8192 };
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sBypass, sHigh;
     std::array<juce::dsp::IIR::Filter<float>, 2> kInShelf, kInHP, kOutShelf, kOutHP;
     float eIn = 0.0f, eOut = 0.0f;

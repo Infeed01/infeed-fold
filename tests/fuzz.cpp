@@ -45,8 +45,17 @@ int main (int argc, char** argv)
         juce::Random r2 (7); juce::MemoryBlock mb;
         while (run)
         {
-            if (r2.nextBool()) p.setCurrentProgram (r2.nextInt (p.getNumPrograms()));
-            else { p.getStateInformation (mb); p.setStateInformation (mb.getData(), (int) mb.getSize()); }
+            const int a = r2.nextInt (10);
+            if (a < 2) p.setCurrentProgram (r2.nextInt (p.getNumPrograms()));
+            else if (a < 3) { p.getStateInformation (mb); p.setStateInformation (mb.getData(), (int) mb.getSize()); }
+            else
+            {
+                // parametri a caso, con più peso sul Punch Pitch (cambia latenza e percorso mentre l'audio gira)
+                static const char* ids[] = { "pitchOn", "pitchMode", "pitchPos", "pitchSemi", "pitchGlide", "pitchMix", "sub", "os", "rumbleOn", "curveDest", "envDest", "lfoDest", "envOn", "lfoOn" };
+                auto* prm = r2.nextInt (3) == 0 ? p.getParameters()[r2.nextInt (p.getParameters().size())]
+                                                : p.apvts.getParameter (ids[r2.nextInt ((int) std::size (ids))]);
+                prm->setValueNotifyingHost (r2.nextFloat());
+            }
             std::this_thread::sleep_for (std::chrono::milliseconds (3));
         }
     });

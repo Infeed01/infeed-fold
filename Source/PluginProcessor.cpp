@@ -50,6 +50,19 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
         A().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return hzText (v); })));
     p.push_back (std::make_unique<F> (ParameterID { "focusGain", 2 }, "Focus Gain", NormalisableRange<float> (-12.0f, 18.0f, 0.1f), 0.0f, db));
 
+    // --- Punch Pitch (sopra il Sub keep)
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "pitchOn", 7 }, "Pitch On", false));
+    { StringArray m; for (auto* n : pitch::modeNames) m.add (n);
+      p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "pitchMode", 7 }, "Pitch Mode", m, 0)); }
+    { StringArray m; for (auto* n : pitch::posNames) m.add (n);
+      p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "pitchPos", 7 }, "Pitch Position", m, 0)); }
+    p.push_back (std::make_unique<F> (ParameterID { "pitchSemi", 7 }, "Pitch", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 0.0f,
+        A().withLabel ("st").withStringFromValueFunction ([] (float v, int) { return (v > 0.0049f ? "+" : "") + String (v, 2) + " st"; })));
+    NormalisableRange<float> glR (0.0f, 500.0f, 1.0f); glR.setSkewForCentre (80.0f);
+    p.push_back (std::make_unique<F> (ParameterID { "pitchGlide", 7 }, "Pitch Glide", glR, 0.0f,
+        A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return v < 0.5f ? String ("Off") : String (juce::roundToInt (v)) + " ms"; })));
+    p.push_back (std::make_unique<F> (ParameterID { "pitchMix", 7 }, "Pitch Mix", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
+
     // --- sub pulito
     NormalisableRange<float> subRange (0.0f, 300.0f, 1.0f); subRange.setSkewForCentre (90.0f);
     p.push_back (std::make_unique<F> (ParameterID { "sub", 1 }, "Sub Keep", subRange, 0.0f,
@@ -237,12 +250,48 @@ juce::File FoldProcessor::userPresetDir()
     return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("INFEED").getChildFile ("FORGE KICK").getChildFile ("Presets");
 }
 
+// Le bank sono le cartelle dentro Presets: INFEED e User ci sono sempre, le altre le crei tu (anche dal Finder)
 void FoldProcessor::rescanUserPresets()
 {
-    auto files = userPresetDir().findChildFiles (juce::File::findFiles, false, "*.fkpreset");
-    files.sort();
+    const juce::File current = isUserPreset (currentProgram) ? userPresets[currentProgram - numFactoryPresets()] : juce::File();
+    auto root = userPresetDir();
+    root.getChildFile ("INFEED").createDirectory();
+    root.getChildFile ("User").createDirectory();
+    // preset salvati con la 4.2 direttamente nella cartella principale: vanno in User
+    for (auto& f : root.findChildFiles (juce::File::findFiles, false, "*.fkpreset"))
+    {
+        auto dest = root.getChildFile ("User").getChildFile (f.getFileName());
+        if (! dest.exists()) f.moveFileTo (dest);
+    }
+    auto dirs = root.findChildFiles (juce::File::findDirectories, false);
+    juce::StringArray banks;
+    for (auto& d : dirs) if (! d.isHidden()) banks.add (d.getFileName());
+    banks.sortNatural();
+    for (auto* first : { "User", "INFEED" })
+        if (banks.contains (first)) { banks.removeString (first); banks.insert (0, first); }
+    juce::Array<juce::File> files;
+    for (auto& bk : banks)
+    {
+        auto list = root.getChildFile (bk).findChildFiles (juce::File::findFiles, false, "*.fkpreset");
+        std::sort (list.begin(), list.end(), [] (const juce::File& x, const juce::File& y)
+                   { return x.getFileNameWithoutExtension().compareNatural (y.getFileNameWithoutExtension()) < 0; });
+        files.addArray (list);
+    }
+    userBanks = banks;
     userPresets = files;
+    if (current != juce::File())
+    {
+        const int idx = userPresets.indexOf (current);
+        currentProgram = idx >= 0 ? numFactoryPresets() + idx : 0;
+    }
     ++presetListVersion;
+}
+
+juce::String FoldProcessor::getProgramBank (int i) const
+{
+    if (juce::isPositiveAndBelow (i, numFactoryPresets())) return "Factory";
+    if (isUserPreset (i)) return userPresets[i - numFactoryPresets()].getParentDirectory().getFileName();
+    return {};
 }
 
 juce::ValueTree FoldProcessor::stateForPreset()
@@ -275,11 +324,13 @@ void FoldProcessor::applyPresetState (const juce::ValueTree& vt, bool keepIr)
     }
 }
 
-bool FoldProcessor::saveUserPreset (const juce::String& rawName)
+bool FoldProcessor::saveUserPreset (const juce::String& rawName, const juce::String& rawBank)
 {
     const auto name = juce::File::createLegalFileName (rawName.trim()).substring (0, 60);
     if (name.isEmpty()) return false;
-    auto dir = userPresetDir();
+    auto bank = juce::File::createLegalFileName (rawBank.trim()).substring (0, 40);
+    if (bank.isEmpty() || bank.equalsIgnoreCase ("Factory")) bank = "User";
+    auto dir = userPresetDir().getChildFile (bank);
     if (! dir.createDirectory()) return false;
     auto f = dir.getChildFile (name + ".fkpreset");
     auto state = stateForPreset();
@@ -342,6 +393,11 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     preGain.assign ((size_t) maxBlock, 1.0f); driveMod.assign ((size_t) maxBlock, 1.0f);
     rumbleIn.assign ((size_t) maxBlock, 0.0f); rumbleOut.assign ((size_t) maxBlock, 0.0f); hitAge.assign ((size_t) maxBlock, 1 << 30);
     hit.prepare (sr); rumble.prepare (sr, maxBlock);
+    pitchLookahead = juce::roundToInt (0.03 * sr);
+    punchPitch.prepare (sr, pitchLookahead); pitchHit.prepare (sr);
+    hitFlags.assign ((size_t) maxBlock, 0); preHitFlags.assign ((size_t) maxBlock, 0);
+    rumbleAge.assign ((size_t) maxBlock, 1 << 30); pitchMod.assign ((size_t) maxBlock, 0.0f);
+    pitchKey = -1;
     scopeDecim = juce::jmax (1, juce::roundToInt (sr / 3000.0)); scopeRate = sr / scopeDecim; scopeCount = 0;
     pulsePhase.assign ((size_t) maxBlock, 0.0f);
     charMod.assign ((size_t) maxBlock, 0.0f); biasMod.assign ((size_t) maxBlock, 0.0f); preGainB.assign ((size_t) maxBlock, 1.0f);
@@ -381,6 +437,25 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     updateOversampling ((int) param ("os"));
 }
 
+// Re-pitch ha bisogno di leggere avanti: aggiunge un ritardo fisso (compensato dall'host) solo quando è acceso.
+// Prima della distorsione ritarda tutto l'ingresso; dopo la distorsione ritarda la parte sotto (sub, dry, bypass).
+void FoldProcessor::updatePitchRouting()
+{
+    const bool on = param ("pitchOn") > 0.5f;
+    const bool rep = on && (int) param ("pitchMode") == pitch::Repitch;
+    const int key = rep ? ((int) param ("pitchPos") == 0 ? 1 : 2) : 0;
+    if (key == pitchKey) return;
+    pitchKey = key;
+    preLat = key == 1 ? pitchLookahead : 0;
+    postLat = key == 2 ? pitchLookahead : 0;
+    latency = osLatency + preLat + postLat;
+    setLatencySamples (latency);
+    dryDelay.reset(); lowDelay.reset(); rawDelay.reset();
+    const float d = (float) (osLatency + postLat);
+    dryDelay.setDelay (d); lowDelay.setDelay (d); rawDelay.setDelay (d);
+    punchPitch.reset(); pitchHit.reset(); ageD = 1 << 30;
+}
+
 void FoldProcessor::updateOversampling (int index)
 {
     index = juce::jlimit (0, 3, index);
@@ -388,9 +463,8 @@ void FoldProcessor::updateOversampling (int index)
     currentOs = index;
     if (auto* o = oversamplers[(size_t) index].get()) o->reset();
     latency = oversamplers[(size_t) index] ? juce::roundToInt (oversamplers[(size_t) index]->getLatencyInSamples()) : 0;
-    setLatencySamples (latency);
-    dryDelay.reset(); lowDelay.reset(); rawDelay.reset();
-    dryDelay.setDelay ((float) latency); lowDelay.setDelay ((float) latency); rawDelay.setDelay ((float) latency);
+    osLatency = latency;
+    pitchKey = -1;   // ricalcola latenza e ritardi in updatePitchRouting
     const double osRate = sr * (double) (1 << index);
     for (auto* s : { &sDriveA, &sDriveB, &sBias, &sCharA, &sCharB }) s->reset (osRate, 0.03);
     sDriveA.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (param ("drive")));
@@ -408,6 +482,7 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         buffer.clear (ch, 0, buffer.getNumSamples());
 
     updateOversampling ((int) param ("os"));
+    updatePitchRouting();
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
         {
@@ -463,6 +538,25 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     sBypass.setTargetValue (param ("bypass") > 0.5f ? 1.0f : 0.0f);
     const bool swapAB = param ("swapStages") > 0.5f;
 
+    const bool pitchOn = param ("pitchOn") > 0.5f;
+    const int pitchMode = (int) param ("pitchMode"), pitchPos = (int) param ("pitchPos");
+    const float pitchSemi = param ("pitchSemi"), pitchGlide = param ("pitchGlide"), pitchMixV = param ("pitchMix") * 0.01f;
+
+    if (preLat > 0)
+    {
+        // Re-pitch prima della distorsione: tutto il resto lavora sull'ingresso ritardato di "preLat"
+        for (int i = 0; i < len; ++i)
+        {
+            float pk = 0.0f, mo = 0.0f;
+            for (int ch = 0; ch < nch; ++ch) { const float v = buffer.getSample (ch, start + i); pk = juce::jmax (pk, std::abs (v)); mo += v; }
+            preHitFlags[(size_t) i] = pitchHit.process (mo / (float) nch, pk) ? 1 : 0;
+        }
+        const float* in[2] = { buffer.getReadPointer (0, start), buffer.getReadPointer (nch > 1 ? 1 : 0, start) };
+        float* clean[2] = { dryBuf.getWritePointer (0), dryBuf.getWritePointer (nch > 1 ? 1 : 0) };
+        punchPitch.push (in, nch, len, preHitFlags.data(), clean);
+        for (int ch = 0; ch < nch; ++ch) { rawBuf.copyFrom (ch, 0, dryBuf, ch, 0, len); highBuf.copyFrom (ch, 0, dryBuf, ch, 0, len); }
+    }
+    else
     for (int ch = 0; ch < nch; ++ch)
     {
         rawBuf.copyFrom (ch, 0, buffer, ch, start, len);
@@ -511,8 +605,10 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             scopeRing[(size_t) (w & (scopeSize - 1))].store (m, std::memory_order_relaxed);
             scopeWrite.store ((w + 1) & 0x3fffffff, std::memory_order_release);
         }
+        hitFlags[(size_t) i] = 0;
         if (hit.process (mono, x))
         {
+            hitFlags[(size_t) i] = 1;
             hitFlash.store (1.0f);
             scopeHitPos.store (scopeWrite.load (std::memory_order_relaxed));
             hitCount.fetch_add (1);
@@ -560,6 +656,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         charMod[(size_t) i] = modBuf[mod::CharA][(size_t) i];
         biasMod[(size_t) i] = modBuf[mod::Bias][(size_t) i];
         preGainB[(size_t) i] = juce::Decibels::decibelsToGain (modBuf[mod::DriveB][(size_t) i] * 24.0f);
+        pitchMod[(size_t) i] = modBuf[mod::Pitch][(size_t) i] * 12.0f;
     }
     {
         const float pos = (float) hit.samplesSinceHit() / curveLenS;
@@ -571,6 +668,10 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     lfoPhaseView.store ((float) lfo.phase);
     sinceHit.store ((float) (hit.samplesSinceHit() / sr));
     bpmView.store ((float) hostBpm);
+
+    float* hp[2] = { highBuf.getWritePointer (0), highBuf.getWritePointer (nch > 1 ? 1 : 0) };
+    // Re-pitch prima della distorsione: il punch ripitchato prende il posto della parte alta (poi passa dallo split del sub)
+    if (preLat > 0) punchPitch.renderRepitch (hp, nch, len, pitchSemi, pitchMod.data(), pitchGlide, pitchMixV);
 
     auto lowBlock  = juce::dsp::AudioBlock<float> (lowBuf).getSubsetChannelBlock (0, (size_t) nch).getSubBlock (0, (size_t) len);
     auto highBlock = juce::dsp::AudioBlock<float> (highBuf).getSubsetChannelBlock (0, (size_t) nch).getSubBlock (0, (size_t) len);
@@ -598,6 +699,10 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             else for (int ch = 0; ch < nch; ++ch) lowBuf.setSample (ch, i, lowBuf.getSample (ch, i) * sg);
         }
     }
+
+    // Freq shift prima della distorsione (solo sopra il sub)
+    if (pitchOn && pitchPos == 0 && pitchMode == pitch::FreqShift)
+        punchPitch.freqShift (hp, nch, len, hitFlags.data(), pitchSemi, pitchMod.data(), pitchGlide, pitchMixV);
 
     // ---- focus: EQ a campana prima della distorsione
     if (useFocus)
@@ -674,6 +779,30 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         }
     }
 
+    // ---- Punch Pitch dopo la distorsione
+    if (pitchOn && pitchPos == 1)
+    {
+        if (pitchMode == pitch::FreqShift)
+            punchPitch.freqShift (hp, nch, len, hitFlags.data(), pitchSemi, pitchMod.data(), pitchGlide, pitchMixV);
+        else if (postLat > 0)
+        {
+            const float* in[2] = { hp[0], hp[1] };
+            punchPitch.push (in, nch, len, hitFlags.data(), nullptr);
+            punchPitch.renderRepitch (hp, nch, len, pitchSemi, pitchMod.data(), pitchGlide, pitchMixV);
+        }
+    }
+    // età del colpo per il rumble: se la parte alta è ritardata, anche il colpo lo è
+    const int* ageForRumble = hitAge.data();
+    if (postLat > 0)
+    {
+        for (int i = 0; i < len; ++i)
+        {
+            if (hitAge[(size_t) i] == postLat) ageD = 0; else if (ageD < (1 << 30)) ++ageD;
+            rumbleAge[(size_t) i] = ageD;
+        }
+        ageForRumble = rumbleAge.data();
+    }
+
     // ---- risonanza in tonalità (sulla parte distorta)
     if (param ("resoOn") > 0.5f)
     {
@@ -708,7 +837,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             const double per = pulseBeats[pIdx], bps = hostBpm / 60.0;
             for (int i = 0; i < len; ++i)
             {
-                const double beats = hostPlaying ? blockPpq + (double) i / sr * bps : (double) hitAge[(size_t) i] / sr * bps;
+                const double beats = hostPlaying ? blockPpq + (double) i / sr * bps : (double) ageForRumble[i] / sr * bps;
                 double ph = std::fmod (beats / per, 1.0); if (ph < 0) ph += 1.0;
                 pulsePhase[(size_t) i] = (float) ph;
             }
@@ -717,7 +846,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         RumbleEngine::Settings rs { type, size, param ("rumblePre"), param ("rumbleDrive"), param ("rumbleTone"), param ("rumbleDuck") * 0.01f,
                                     beats[juce::jlimit (0, 3, (int) param ("rumbleSync"))] * 60.0f / (float) hostBpm,
                                     juce::Decibels::decibelsToGain (param ("rumbleLevel")), param ("rumbleBounce") * 0.01f, phasePtr };
-        rumble.process (rumbleIn.data(), rumbleOut.data(), hitAge.data(), len, rs);
+        rumble.process (rumbleIn.data(), rumbleOut.data(), ageForRumble, len, rs);
         float rp = 0.0f; for (int i = 0; i < len; ++i) rp = juce::jmax (rp, std::abs (rumbleOut[(size_t) i]));
         rumblePeak.store (juce::jmax (rp, rumblePeak.load() * 0.9f));
     }

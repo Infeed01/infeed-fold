@@ -47,6 +47,8 @@ public:
         }
         o->setProperty ("params", list);
         o->setProperty ("presets", presetList());
+        o->setProperty ("banks", bankOfPresets());
+        o->setProperty ("bankList", bankList());
         o->setProperty ("nFactory", proc.numFactoryPresets());
         lastPresetVersion = proc.presetListVersion.load();
         o->setProperty ("page", proc.uiPage.load());
@@ -109,6 +111,8 @@ public:
         {
             lastPresetVersion = proc.presetListVersion.load();
             o->setProperty ("presets", presetList());
+            o->setProperty ("banks", bankOfPresets());
+            o->setProperty ("bankList", bankList());
             o->setProperty ("nFactory", proc.numFactoryPresets());
             o->setProperty ("pr", lastProgram = proc.getCurrentProgram());
         }
@@ -141,7 +145,8 @@ public:
             proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
         }
         else if (t == "page") proc.uiPage = juce::jlimit (0, 3, (int) msg.getProperty ("i", 0));
-        else if (t == "savePreset") proc.saveUserPreset (msg.getProperty ("name", "").toString());
+        else if (t == "savePreset") proc.saveUserPreset (msg.getProperty ("name", "").toString(), msg.getProperty ("bank", "").toString());
+        else if (t == "rescan") proc.rescanUserPresets();
         else if (t == "deletePreset") proc.deleteUserPreset ((int) msg.getProperty ("i", -1));
         else if (t == "setText" && r != nullptr) setFromText (*r, msg.getProperty ("text", "").toString());
         else if (t == "curve")
@@ -219,6 +224,18 @@ public:
     }
 
 private:
+    juce::var bankOfPresets()
+    {
+        juce::Array<juce::var> b;
+        for (int i = 0; i < proc.getNumPrograms(); ++i) b.add (proc.getProgramBank (i));
+        return b;
+    }
+    juce::var bankList()
+    {
+        juce::Array<juce::var> b { "Factory" };
+        for (auto& s : proc.getUserBanks()) b.add (s);
+        return b;
+    }
     juce::var presetList()
     {
         juce::Array<juce::var> pr;
