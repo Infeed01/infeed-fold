@@ -40,6 +40,43 @@ int main()
             }
             return std::make_pair (o, p.getLatencySamples());
         };
+        if (juce::SystemStats::getEnvironmentVariable ("IMG", "").isNotEmpty())
+        {
+            // segnale stereo: kick al centro + lato largo (rumore filtrato diverso a sinistra e destra)
+            juce::Random rr (3); std::vector<float> sL ((size_t) N), sR ((size_t) N); float a = 0, b2 = 0;
+            for (int i = 0; i < N; ++i) { a = 0.97f * a + 0.2f * (rr.nextFloat() - 0.5f); b2 = 0.97f * b2 + 0.2f * (rr.nextFloat() - 0.5f);
+                                          sL[(size_t) i] = kick[(size_t) i] + a + 0.1f * (rr.nextFloat() - 0.5f); sR[(size_t) i] = kick[(size_t) i] + b2 + 0.1f * (rr.nextFloat() - 0.5f); }
+            auto run = [&] (std::array<float, 4> w)
+            {
+                FoldProcessor p; for (int b = 0; b < 4; ++b) setParam (p, ("imgW" + juce::String (b + 1)).toRawUTF8(), w[(size_t) b]);
+                p.prepareToPlay (sr, B); juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer mm; std::vector<float> oL, oR;
+                for (int s0 = 0; s0 < N; s0 += B)
+                {
+                    for (int i = 0; i < B; ++i) { buf.setSample (0, i, sL[(size_t) (s0 + i)]); buf.setSample (1, i, sR[(size_t) (s0 + i)]); }
+                    p.processBlock (buf, mm); for (int i = 0; i < B; ++i) { oL.push_back (buf.getSample (0, i)); oR.push_back (buf.getSample (1, i)); }
+                }
+                // energia del lato in 4 bande (filtri semplici) rispetto all'ingresso
+                auto sideBands = [&] (const std::vector<float>& l, const std::vector<float>& r, size_t off)
+                {
+                    std::array<double, 4> e {}; float s1 = 0, s2 = 0, s3 = 0;
+                    const float k1 = 1 - std::exp (-6.283f * 150 / (float) sr), k2 = 1 - std::exp (-6.283f * 800 / (float) sr), k3 = 1 - std::exp (-6.283f * 5000 / (float) sr);
+                    for (size_t i = (size_t) per; i + off < l.size(); ++i)
+                    {
+                        const float sd = 0.5f * (l[i + off] - r[i + off]);
+                        s1 += k1 * (sd - s1); s2 += k2 * (sd - s2); s3 += k3 * (sd - s3);
+                        const float v[4] = { s1, s2 - s1, s3 - s2, sd - s3 };
+                        for (int q = 0; q < 4; ++q) e[(size_t) q] += v[q] * v[q];
+                    }
+                    return e;
+                };
+                const auto ei = sideBands (sL, sR, 0), eo = sideBands (oL, oR, (size_t) p.getLatencySamples());
+                fprintf (stderr, "  imager widths %3.0f %3.0f %3.0f %3.0f -> side change per band: %+.1f %+.1f %+.1f %+.1f dB | L/R low %.2f all %.2f\n",
+                         w[0], w[1], w[2], w[3], 10 * std::log10 (eo[0] / ei[0]), 10 * std::log10 (eo[1] / ei[1]), 10 * std::log10 (eo[2] / ei[2]), 10 * std::log10 (eo[3] / ei[3]),
+                         p.phaseLR.load(), p.phaseLRall.load());
+            };
+            run ({ 100, 100, 100, 100 }); run ({ 100, 100, 100, 101 }); run ({ 0, 100, 100, 100 }); run ({ 0, 50, 150, 200 }); run ({ 0, 0, 0, 0 });
+            return 0;
+        }
         if (juce::SystemStats::getEnvironmentVariable ("RESO", "").isNotEmpty())
         {
             // livello della risonanza per materiale (contributo = uscita con Reso - uscita senza)

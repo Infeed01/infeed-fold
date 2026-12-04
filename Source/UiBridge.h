@@ -95,6 +95,7 @@ public:
         m->setProperty ("r", round3 (proc.rumblePeak.load()));
         m->setProperty ("rc", round3 (proc.rumbleCorr.load()));
         m->setProperty ("plr", round3 (proc.phaseLR.load()));
+        m->setProperty ("pla", round3 (proc.phaseLRall.load()));
         m->setProperty ("pio", round3 (proc.phaseIO.load()));
         m->setProperty ("cpu", round3 ((float) proc.loadMeter.getLoadAsProportion()));
         o->setProperty ("m", juce::var (m));

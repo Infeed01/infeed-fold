@@ -119,6 +119,19 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "resoDecay", 3 }, "Reso Decay", rdR, 700.0f,
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
     p.push_back (std::make_unique<F> (ParameterID { "resoDamp", 3 }, "Reso Damp", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 45.0f, pct));
+    {
+        // imager stereo a 4 bande (larghezza del lato per banda, 100% = invariato)
+        const char* wn[4] = { "Width Low", "Width Low-Mid", "Width High-Mid", "Width High" };
+        for (int b = 0; b < 4; ++b)
+            p.push_back (std::make_unique<F> (ParameterID { "imgW" + juce::String (b + 1), 13 }, wn[b], NormalisableRange<float> (0.0f, 200.0f, 0.1f), 100.0f, pct));
+        const float xd[3] = { 150.0f, 800.0f, 5000.0f }; const char* xn[3] = { "Width Split 1", "Width Split 2", "Width Split 3" };
+        for (int b = 0; b < 3; ++b)
+        {
+            NormalisableRange<float> r (40.0f, 16000.0f, 1.0f); r.setSkewForCentre (800.0f);
+            p.push_back (std::make_unique<F> (ParameterID { "imgX" + juce::String (b + 1), 13 }, xn[b], r, xd[b],
+                A().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return hzText (v); })));
+        }
+    }
     { StringArray m; for (auto* n : reso::materialNames) m.add (n);
       p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "resoMaterial", 12 }, "Reso Material", m, 0)); }
     p.push_back (std::make_unique<F> (ParameterID { "resoInharm", 12 }, "Reso Inharmonicity", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
@@ -459,9 +472,10 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     pmA = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 150.0 / sr));
     pmAv = (float) (1.0 - std::exp (-1.0 / (0.3 * sr)));
     std::fill (pmRing.begin(), pmRing.end(), 0.0f); pmW = 0;
-    pmIn1 = pmIn2 = pmL1 = pmL2 = pmR1 = pmR2 = 0.0f; pmLR = pmLL = pmRR = pmIO = pmII = pmOO = 0.0f;
+    pmIn1 = pmIn2 = pmL1 = pmL2 = pmR1 = pmR2 = 0.0f; pmLR = pmLL = pmRR = pmIO = pmII = pmOO = 0.0f; paLR = paLL = paRR = 0.0f;
     irTypeWanted = (int) param ("rumbleType"); irSizeWanted = param ("rumbleSize"); irCharWanted = param ("rumbleChar") * 0.01f; irCharLoaded = -1.0f;
     loadIRNow(); reso.prepare (sr); reso.ensure (maxBlock); resoLow.assign ((size_t) maxBlock, 0.0f);
+    imager.prepare (sr, juce::jmax (maxBlock, samplesPerBlock));
     resoKeySet = resoOctSet = resoChordSet = -1;
 
     for (auto* s : { &sMix, &sOut, &sSub }) s->reset (sr, 0.03);
@@ -543,6 +557,11 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         blockPpq += juce::jmin (maxBlock, buffer.getNumSamples() - start) / sr * hostBpm / 60.0;
     }
 
+    {
+        const float w[4] = { param ("imgW1") * 0.01f, param ("imgW2") * 0.01f, param ("imgW3") * 0.01f, param ("imgW4") * 0.01f };
+        const float x[3] = { param ("imgX1"), param ("imgX2"), param ("imgX3") };
+        imager.process (buffer, w, x, param ("bypass") < 0.5f);
+    }
     phaseMeterOut (buffer);
     float pout = 0.0f;
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
@@ -1103,9 +1122,11 @@ void FoldProcessor::phaseMeterOut (const juce::AudioBuffer<float>& buffer)
         const float o = 0.5f * (pmL2 + pmR2);
         const float in = base + i >= 0 ? pmRing[(size_t) ((base + i) & (pmRingSize - 1))] : 0.0f;
         pmLR += pmAv * (pmL2 * pmR2 - pmLR); pmLL += pmAv * (pmL2 * pmL2 - pmLL); pmRR += pmAv * (pmR2 * pmR2 - pmRR);
+        paLR += pmAv * (l * r - paLR); paLL += pmAv * (l * l - paLL); paRR += pmAv * (r * r - paRR);
         pmIO += pmAv * (in * o - pmIO); pmII += pmAv * (in * in - pmII); pmOO += pmAv * (o * o - pmOO);
     }
     const float floor = 1.0e-7f;   // circa -70 dB: sotto non c'è niente da misurare
     phaseLR.store (pmLL > floor && pmRR > floor ? juce::jlimit (-1.0f, 1.0f, pmLR / std::sqrt (pmLL * pmRR)) : 2.0f);
+    phaseLRall.store (paLL > floor && paRR > floor ? juce::jlimit (-1.0f, 1.0f, paLR / std::sqrt (paLL * paRR)) : 2.0f);
     phaseIO.store (pmII > floor && pmOO > floor ? juce::jlimit (-1.0f, 1.0f, pmIO / std::sqrt (pmII * pmOO)) : 2.0f);
 }

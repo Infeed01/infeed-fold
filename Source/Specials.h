@@ -646,3 +646,73 @@ private:
     int nVoices = 0, lastMaterial = -1;
     double sr = 44100.0;
 };
+
+// ===================== Imager stereo a 4 bande =====================
+// Lavora sul lato (S = (L-R)/2) diviso in 4 bande con crossover Linkwitz-Riley; il centro (M) passa dallo stesso
+// sfasamento (passa-tutto equivalente) così l'immagine resta allineata. Larghezza per banda 0% (mono) .. 200%.
+// Con tutte le bande al 100% è spento (bit-identico) e accendendolo/spegnendolo si dissolve in 20 ms.
+class StereoImager
+{
+public:
+    void prepare (double sampleRate, int maxBlock)
+    {
+        sr = sampleRate;
+        juce::dsp::ProcessSpec spec { sr, (juce::uint32) maxBlock, 2 };   // canale 0 = M, 1 = S
+        for (auto* f : { &x1, &x2, &x3, &ap1, &ap3 }) f->prepare (spec);
+        x1.setType (juce::dsp::LinkwitzRileyFilterType::lowpass); x2.setType (juce::dsp::LinkwitzRileyFilterType::lowpass);
+        x3.setType (juce::dsp::LinkwitzRileyFilterType::lowpass);
+        ap1.setType (juce::dsp::LinkwitzRileyFilterType::allpass); ap3.setType (juce::dsp::LinkwitzRileyFilterType::allpass);
+        fade = 0.0f; fadeStep = 1.0f / (float) juce::jmax (1.0, 0.02 * sr);
+        for (auto& g : wS) g.reset (sr, 0.03);
+        reset();
+    }
+    void reset() { for (auto* f : { &x1, &x2, &x3, &ap1, &ap3 }) f->reset(); }
+
+    void process (juce::AudioBuffer<float>& buf, const float* widths, const float* xHz, bool allowed)
+    {
+        if (buf.getNumChannels() < 2) return;
+        bool active = allowed;
+        if (active) { active = false; for (int b = 0; b < 4; ++b) active = active || std::abs (widths[b] - 1.0f) > 0.004f; }
+        if (! active && fade <= 0.0f) { wasIdle = true; return; }
+        if (wasIdle) { reset(); for (int b = 0; b < 4; ++b) wS[(size_t) b].setCurrentAndTargetValue (widths[b]); wasIdle = false; }
+        // crossover in ordine e ben separati
+        const float f1 = juce::jlimit (30.0f, 600.0f, xHz[0]);
+        const float f2 = juce::jlimit (f1 * 1.5f, 6000.0f, xHz[1]);
+        const float f3 = juce::jlimit (f2 * 1.5f, 18000.0f, xHz[2]);
+        x1.setCutoffFrequency (f1); ap1.setCutoffFrequency (f1);
+        x2.setCutoffFrequency (f2);
+        x3.setCutoffFrequency (f3); ap3.setCutoffFrequency (f3);
+        for (int b = 0; b < 4; ++b) wS[(size_t) b].setTargetValue (widths[b]);
+        auto* L = buf.getWritePointer (0); auto* R = buf.getWritePointer (1);
+        for (int i = 0; i < buf.getNumSamples(); ++i)
+        {
+            fade = juce::jlimit (0.0f, 1.0f, fade + (active ? fadeStep : -fadeStep));
+            const float in[2] = { 0.5f * (L[i] + R[i]), 0.5f * (L[i] - R[i]) };
+            float bands[2][4];
+            for (int c = 0; c < 2; ++c)
+            {
+                float lo, hi, b1, b2, b3, b4;
+                x2.processSample (c, in[c], lo, hi);
+                // ogni ramo passa anche dal passa-tutto dell'altro crossover: la somma delle 4 bande resta piatta
+                lo = ap3.processSample (c, lo);
+                hi = ap1.processSample (c, hi);
+                x1.processSample (c, lo, b1, b2);
+                x3.processSample (c, hi, b3, b4);
+                bands[c][0] = b1; bands[c][1] = b2; bands[c][2] = b3; bands[c][3] = b4;
+            }
+            // centro: ricomposto dalle sue bande (stesso sfasamento del lato)
+            const float m = bands[0][0] + bands[0][1] + bands[0][2] + bands[0][3];
+            float s = 0.0f;
+            for (int b = 0; b < 4; ++b) s += wS[(size_t) b].getNextValue() * bands[1][b];
+            const float pl = m + s, pr = m - s;
+            L[i] = L[i] + fade * (pl - L[i]);
+            R[i] = R[i] + fade * (pr - R[i]);
+        }
+    }
+private:
+    double sr = 44100.0;
+    juce::dsp::LinkwitzRileyFilter<float> x1, x2, x3, ap1, ap3;
+    std::array<juce::SmoothedValue<float>, 4> wS;
+    float fade = 0.0f, fadeStep = 0.001f;
+    bool wasIdle = true;
+};

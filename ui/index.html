@@ -164,7 +164,7 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
     <div class="crt"><canvas id="crt" width="544" height="544"></canvas><div class="tag">FOLD-SCOPE 01</div></div>
     <div class="mtabs"><span class="small">Meter</span><button data-m="1" class="on">LED</button><button data-m="2">Nixie</button></div>
     <canvas id="meter" width="600" height="300"></canvas>
-    <div class="pgauge" id="pgLR" title="Stereo phase of the low end (below 150 Hz). +1 = solid mono sub, 0 = wide, below 0 = the sub cancels when the club plays it in mono."><span class="small">L·R</span><canvas width="64" height="236"></canvas><b>--</b></div>
+    <div class="pgauge" id="pgLR" title="Stereo phase. Coloured bar: low end (below 150 Hz): +1 = solid mono sub, below 0 = the sub cancels in mono. White arrow: whole signal, to check the stereo width."><span class="small">L·R</span><canvas width="64" height="236"></canvas><b>--</b></div>
     <div class="pgauge r" id="pgIO" title="Phase of the low end after the plugin compared with the original (below 150 Hz). +1 = same phase as the input, below 0 = the plugin has turned the low end against the original."><span class="small">PRE·POST</span><canvas width="64" height="236"></canvas><b>--</b></div>
     <div class="leds"><div class="led"><i id="ledHit"></i><span class="small">Hit</span></div><div class="led"><i id="ledGate" class="g"></i><span class="small">Gate</span></div><div class="led"><i id="ledClip"></i><span class="small">Clip</span></div></div>
   </div>
@@ -348,7 +348,9 @@ function build(d){
  kRow(PP,["pitchSemi","pitchGlide","pitchMix"],44,0,RW-100);
  {const br=bar(PP,RB);inBar(lcdSel(br,0,0,62,"pitchMode","",["REPITCH","FREQ SH"])).title="Repitch: replays the punch faster/slower (adds a small compensated latency). Freq shift: metallic, no latency.";pill(br,"pitchOn","On")}
  {const br=bar(PP,{right:"18px",top:"96px"});pill(br,"pitchPos","Post").title="Off = before the distortion, On = after"}
- kRow(OUT,["sub","subGain","highGain","tone","mix","out"],44,0,866);
+ kRow(OUT,["sub","subGain","highGain","tone","mix","out"],44,0,590);
+ imgCanvas=screen(OUT,604,46,244,120);imgCanvas.dataset.help="Stereo width per band. Drag a column up/down: bottom = mono, line = untouched (100%), top = twice as wide. Drag the dividers to move the splits. Double-click resets. Keep the lows mono for the club.";
+ imgSetup(imgCanvas);
  {const br=bar(OUT,RB);
   inBar(lcdSel(br,0,0,96,"os","",["OS 1X","OS 2X","OS 4X","OS 8X"])).title="Oversampling";
   inBar(lcdSel(br,0,0,110,"clipMode","",["CLIP OFF","SOFT CLIP","HARD CLIP"])).title="Output clipper";
@@ -815,6 +817,36 @@ document.addEventListener("pointerover",e=>{
  if(!el||(el.dataset.pid&&!HELP[el.dataset.pid]&&!el.dataset.help))return;tipEl=el;tipT=setTimeout(()=>{if(tipEl===el)showTip(el)},200)});
 document.addEventListener("pointerleave",hideTip);
 
+// ---------- imager stereo a 4 bande (pannello Sub & output) ----------
+let imgCanvas=null,imgHover=-1;
+const IMGW=["imgW1","imgW2","imgW3","imgW4"],IMGX=["imgX1","imgX2","imgX3"],IMGN=["LOW","LO-MID","HI-MID","HIGH"];
+const fx2x=(f,W)=>Math.log(f/30)/Math.log(16000/30)*W,x2fx=(x,W)=>30*Math.pow(16000/30,Math.max(0,Math.min(1,x/W)));
+function imgSetup(c){let mode=null,id=null;
+ const pos=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)/r.width*244,(e.clientY-r.top)/r.height*120]};
+ const hit=(x)=>{for(let k=0;k<3;k++)if(Math.abs(fx2x(V(IMGX[k]),244)-x)<6)return{div:k};let b=0;for(let k=0;k<3;k++)if(x>fx2x(V(IMGX[k]),244))b=k+1;return{band:b}};
+ const apply=e=>{const[x,y]=pos(e);if(mode==="div"){const f=Math.max(40,Math.min(16000,x2fx(x,244))),sk=Math.log(.5)/Math.log((800-40)/(16000-40)),n=Math.pow((f-40)/(16000-40),sk);PR[id].n=n;PR[id].v=f;send({t:"set",id,n})}
+  else{const v=Math.max(0,Math.min(200,(1-(y-14)/(120-26))*200));const n=v/200;PR[id].n=n;send({t:"set",id,n})}};
+ c.addEventListener("pointerdown",e=>{if(e.button!==0)return;const[x]=pos(e);const h=hit(x);mode=h.div!==undefined?"div":"band";id=mode==="div"?IMGX[h.div]:IMGW[h.band];
+  c.setPointerCapture(e.pointerId);dragId=id;send({t:"begin",id});if(mode==="band")apply(e)});
+ c.addEventListener("pointermove",e=>{const[x]=pos(e);const h=hit(x);c.style.cursor=h.div!==undefined?"ew-resize":"ns-resize";imgHover=h.band!==undefined?h.band:-1;if(dragId===id&&mode)apply(e)});
+ const end=()=>{if(mode){send({t:"end",id});dragId=null;mode=null}};c.addEventListener("pointerup",end);c.addEventListener("pointercancel",end);
+ c.addEventListener("pointerleave",()=>{imgHover=-1});
+ c.addEventListener("dblclick",e=>{const[x]=pos(e);const h=hit(x);const pid=h.div!==undefined?IMGX[h.div]:IMGW[h.band];const p=PR[pid];send({t:"begin",id:pid});send({t:"set",id:pid,n:p.def});send({t:"end",id:pid})});
+ c.addEventListener("pointerenter",()=>setKb(null,null))}
+function drawImager(){if(!imgCanvas)return;const g=imgCanvas.getContext("2d"),W=244,H=120;g.setTransform(2,0,0,2,0,0);g.clearRect(0,0,W,H);
+ g.fillStyle="#0c0505";g.fillRect(0,0,W,H);const top=14,bot=H-12,y100=top+(bot-top)/2;
+ const xs=[0,...IMGX.map(k=>fx2x(V(k),W)),W];
+ for(let b=0;b<4;b++){const x0=xs[b],x1=xs[b+1],w=V(IMGW[b]),y=bot-(bot-top)*w/200;
+  const grd=g.createLinearGradient(0,y,0,bot);grd.addColorStop(0,b===imgHover?"rgba(255,110,70,.75)":"rgba(255,70,40,.55)");grd.addColorStop(1,"rgba(120,20,10,.25)");
+  g.fillStyle=grd;g.fillRect(x0+2,y,x1-x0-4,bot-y);g.fillStyle="#ff8a6a";g.shadowColor="#ff4a2a";g.shadowBlur=8;g.fillRect(x0+2,y-1.5,x1-x0-4,3);g.shadowBlur=0;
+  g.fillStyle=w<0.5?"#3dff6a":"#f2d6cc";g.font="10px 'Share Tech Mono'";g.textAlign="center";
+  if(x1-x0>26)g.fillText(w<0.5?"MONO":Math.round(w)+"%",(x0+x1)/2,10);
+  g.fillStyle="#6a3a30";g.font="8px 'Share Tech Mono'";if(x1-x0>34)g.fillText(IMGN[b],(x0+x1)/2,H-2)}
+ g.strokeStyle="rgba(255,200,180,.35)";g.setLineDash([3,3]);g.beginPath();g.moveTo(0,y100);g.lineTo(W,y100);g.stroke();g.setLineDash([]);
+ for(let k=0;k<3;k++){const x=xs[k+1];g.strokeStyle="#ffb090";g.lineWidth=1.5;g.beginPath();g.moveTo(x,top-2);g.lineTo(x,bot);g.stroke();
+  const f=V(IMGX[k]);g.fillStyle="#ffb090";g.font="9px 'Share Tech Mono'";g.textAlign=k===2&&x>W-24?"right":"center";g.fillText(f>=1000?(f/1000).toFixed(1)+"k":Math.round(f)+"",Math.min(W-2,Math.max(12,x)),bot+9)}
+ g.textAlign="left";scanlines(g,W,H)}
+
 // ---------- misuratori di fase (colonna sinistra): barra verticale -1..+1 ----------
 const PG=[["pgLR","plr"],["pgIO","pio"]].map(([id,k])=>{const el=document.getElementById(id);return{k,c:el.querySelector("canvas"),t:el.querySelector("b"),v:0,on:false}});
 function drawPhaseGauges(){for(const q of PG){const raw=M[q.k];const ok=raw!==undefined&&raw<=1.5;
@@ -827,6 +859,7 @@ function drawPhaseGauges(){for(const q of PG){const raw=M[q.k];const ok=raw!==un
   g.fillStyle="#5a2a22";for(const y of [t,mid,b])g.fillRect(x0-6,y-1,6,2);
   if(q.on){const y=mid-(b-t)/2*q.v,col=q.v>0.5?"#3dff6a":q.v>0?"#ffc23c":"#ff3a24";
    g.fillStyle=col;g.shadowColor=col;g.shadowBlur=12;g.fillRect(x0-3,y-3,w+6,6);g.shadowBlur=0;
+   if(q.k==="plr"&&M.pla!==undefined&&M.pla<=1.5){q.va=(q.va||0)+(M.pla-(q.va||0))*0.25;const ya=mid-(b-t)/2*q.va;g.fillStyle="#f2d6cc";g.fillRect(x0+w+5,ya-1.5,10,3);g.beginPath();g.moveTo(x0+w+5,ya);g.lineTo(x0+w+1,ya-4);g.lineTo(x0+w+1,ya+4);g.fill()}
    q.t.textContent=(q.v>=0?"+":"")+q.v.toFixed(2);q.t.style.color=col}
   else q.t.textContent="--",q.t.style.color="#6a3a30"}}
 function drawMeters(){mg.clearRect(0,0,600,300);mg.textAlign="left";
@@ -892,6 +925,7 @@ function frameBody(){
  ledHit.classList.toggle("on",hitE>.4);ledGate.classList.toggle("on",V("gate")>-79.9&&M.g>0.5);ledClip.classList.toggle("on",M.o>.98);
  for(const k of knobs){if(k.glow>0.01){k.glow*=.9;drawKnob(k)}}
  drawArt(now);
+ if(curPage===0)drawImager();
  if(curPage===1){drawRumble(tk);rcEd.draw(ON("rumbleOn")?tk/([1,2,4][IX("rumbleDrawLen")]*60/Math.max(40,bpm)):-1)}
  else if(curPage===2){drawKeys()}
  else if(curPage===3){const len=[V("curveLen")/1000,.25,.5,1,2,4][IX("curveSync")];const L=IX("curveSync")?len*60/Math.max(40,bpm):len;drawCurve(ON("curveOn")?tk/L:-1)}
