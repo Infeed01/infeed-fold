@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(INFEED_FOLD VERSION 4.14.0)
+project(INFEED_FOLD VERSION 4.15.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -53,7 +53,7 @@ target_sources(InfeedFold PRIVATE
 # interfaccia web (HTML, immagini, font) incorporata nel plugin: funziona offline
 juce_add_binary_data(ForgeUI SOURCES
     ui/index.html ui/knob.webp ui/logo.webp
-    ui/art1_panel.webp ui/art2_panel.webp ui/art3_panel.webp ui/art4_panel.webp ui/art5_panel.webp ui/art6_panel.webp
+    ui/art1_panel.webp ui/art2_panel.webp ui/art3_panel.webp ui/art4_panel.webp ui/art5_panel.webp ui/art6_panel.webp ui/anim1.webp ui/anim2.webp ui/anim3.webp ui/anim4.webp ui/anim5.webp ui/anim6.webp
     ui/Oswald.ttf ui/ShareTechMono.ttf ui/BigShoulders.ttf)
 
 target_compile_definitions(InfeedFold PUBLIC
@@ -101,6 +101,6 @@ endif()
 if(FOLD_TESTS)
     juce_add_console_app(FoldUiDump PRODUCT_NAME "FoldUiDump")
     target_sources(FoldUiDump PRIVATE tests/uidump.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
-    target_compile_definitions(FoldUiDump PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="FORGE KICK" JucePlugin_VersionString="4.14.0")
+    target_compile_definitions(FoldUiDump PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="FORGE KICK" JucePlugin_VersionString="4.15.0")
     target_link_libraries(FoldUiDump PRIVATE juce::juce_audio_processors juce::juce_audio_formats juce::juce_dsp juce::juce_gui_basics)
 endif()
