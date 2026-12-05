@@ -766,3 +766,53 @@ private:
     float fade = 0.0f, fadeStep = 0.001f;
     bool idle = true;
 };
+
+// ===================== Pitch del rumble =====================
+// Cambia l'intonazione del suono che entra nel rumble (±12 semitoni) con due "grani" che scorrono in un buffer
+// (dissolvenza a campana). A ogni kick i grani ripartono allineati, così l'attacco entra pulito.
+// A 0 semitoni è spento (il segnale passa identico).
+class GrainShifter
+{
+public:
+    void prepare (double sampleRate)
+    {
+        sr = sampleRate; buf.assign (1 << 15, 0.0f); w = 0; phi = 0.5; amt = 0.0f;
+        win = juce::jmax (64.0, 0.05 * sr);
+        amtCoef = (float) (1.0 - std::exp (-1.0 / (0.01 * sr)));
+    }
+    void reset() { std::fill (buf.begin(), buf.end(), 0.0f); phi = 0.5; amt = 0.0f; }
+
+    // io: segnale mono (sostituito); hitAge: 0 nel campione in cui inizia un kick
+    void process (float* io, const int* hitAge, int n, float semis)
+    {
+        const bool on = std::abs (semis) > 0.01f;
+        if (! on && amt <= 1.0e-4f) { amt = 0.0f; for (int i = 0; i < n; ++i) push (io[i]); return; }
+        const double r = std::exp2 ((double) semis / 12.0), dphi = (1.0 - r) / win;
+        const int L = (int) buf.size();
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = io[i];
+            push (x);
+            if (hitAge != nullptr && hitAge[i] == 0) phi = 0.5;           // il grano principale riparte dal kick
+            float y = 0.0f;
+            for (int k = 0; k < 2; ++k)
+            {
+                double p = phi + 0.5 * k; p -= std::floor (p);
+                const double d = 2.0 + win * p;
+                double rp = (double) (w - 1) - d; while (rp < 0) rp += L;
+                const int i0 = (int) rp; const float fr = (float) (rp - i0);
+                const float s = buf[(size_t) i0] + fr * (buf[(size_t) ((i0 + 1) % L)] - buf[(size_t) i0]);
+                const float g = (float) std::sin (juce::MathConstants<double>::pi * p);
+                y += g * g * s;
+            }
+            phi += dphi; phi -= std::floor (phi);
+            amt += ((on ? 1.0f : 0.0f) - amt) * amtCoef;
+            io[i] = x + amt * (y - x);
+        }
+    }
+private:
+    void push (float x) { buf[(size_t) w] = x; w = (w + 1) % (int) buf.size(); }
+    double sr = 44100.0, phi = 0.5, win = 2205.0;
+    std::vector<float> buf; int w = 0;
+    float amt = 0.0f, amtCoef = 0.01f;
+};

@@ -191,6 +191,7 @@ private:
     float pmA = 0.02f, pmAv = 0.0001f, pmIn1 = 0, pmIn2 = 0, pmL1 = 0, pmL2 = 0, pmR1 = 0, pmR2 = 0;
     float pmLR = 0, pmLL = 0, pmRR = 0, pmIO = 0, pmII = 0, pmOO = 0, paLR = 0, paLL = 0, paRR = 0;
     StereoImager imager;
+    GrainShifter rumblePitchShift;
     int irQueuedType = -1; float irQueuedSize = -1.0f, irQueuedChar = -1.0f;   // ultimo valore messo in coda (thread dei messaggi)
     void handleAsyncUpdate() override;   // arriva dal thread audio: fa solo partire l'attesa
     void timerCallback() override;       // dopo una pausa nei controlli carica la IR

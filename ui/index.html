@@ -220,7 +220,7 @@ function chain(x){const g=Math.pow(10,V("drive")/20),gB=Math.pow(10,V("driveB")/
 const LABEL={drive:"Drive",charA:"Character",bias:"Bias",driveB:"Drive",charB:"Character",transient:"Transient",tail:"Tail drive",focusFreq:"Focus",
  focusGain:"Focus dB",gate:"Gate",pitchSemi:"Pitch",pitchGlide:"Glide",pitchMix:"Mix",sub:"Sub keep",subGain:"Sub level",highGain:"High level",tone:"Tone",mix:"Mix",out:"Output",
  rumbleLevel:"Level",rumbleSize:"Size",rumblePre:"Pre-delay",rumbleDrive:"Drive",rumbleTone:"Tone",rumbleDuck:"Depth",
- rumbleChar:"Character",
+ rumbleChar:"Character",rumblePitch:"Pitch",
  resoAmount:"Amount",resoDecay:"Decay",resoDamp:"Damp",resoInharm:"Inharmonic",resoStrike:"Strike",resoClean:"Clean",curveDepth:"Depth",curveLen:"Length",envAtt:"Attack",envHold:"Hold",envDec:"Decay",envSus:"Sustain",
  envDepth:"Depth",lfoRate:"Rate",lfoPhase:"Phase",lfoDepth:"Depth",lockRot:"Rotate",lockDelay:"Delay"};
 const BI=new Set(["lockRot","lockDelay","bias","transient","tail","focusGain","out","curveDepth","envDepth","lfoDepth","pitchSemi"]);
@@ -367,7 +367,7 @@ function build(d){
   inBar(lcdSel(br,0,0,96,"rumbleSat","Saturation",["POST-VERB","PRE-VERB"])).title="Pre-verb: the kick is saturated first, then goes into the reverb (each model keeps its own character). Post-verb: the reverb tail is saturated.";
   irBtn=mbtn(br,0,0,irName||"Load IR...",()=>send({t:"loadIR"}));inBar(irBtn);irBtn.title="Load your own impulse response (WAV/AIFF)";irBtn.style.maxWidth="110px";
   pill(br,"rumbleInv","Invert").title="Invert the rumble polarity (use it when the phase meter is red)";pill(br,"rumbleOn","On")}
- kRow(RU,["rumbleLevel","rumbleSize","rumbleChar","rumblePre","rumbleDrive","rumbleTone"],60,0,866);
+ kRow(RU,["rumbleLevel","rumbleSize","rumbleChar","rumblePitch","rumblePre","rumbleDrive","rumbleTone"],60,0,866);
  rumbleScr=screen(RU,20,186,826,100);
  // volume del rumble: curva disegnata (forme pronte, lunghezza, griglia) + Depth
  const RSH=["DUCK","DUCK + BOUNCE","PUMP 1/8","STUTTER 1/16","GATE","SWELL"];
@@ -782,6 +782,7 @@ const HELP={
  rumbleSize:"Length of the tail (room size, reverb time, ring time).",
  rumbleChar:"The colour of the chosen model: boom for Room, movement for Hall, brightness for Metal, how far Drop falls...",
  rumblePre:"Delay before the rumble starts after the kick.",
+ rumblePitch:"Tunes the sound that goes into the rumble up or down (±12 semitones), so the whole tail rings higher or lower. 0 = off.",
  rumbleDrive:"How hard the rumble is saturated.",
  rumbleTone:"Low-pass on the rumble: keeps it in the low end.",
  rumbleDuck:"How much the drawn curve shapes the rumble volume. 100% = exactly the curve.",

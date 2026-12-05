@@ -81,6 +81,37 @@ int main()
             run ({ 100, 100, 100, 100 }); run ({ 100, 100, 100, 101 }); run ({ 0, 100, 100, 100 }); run ({ 0, 50, 150, 200 }); run ({ 0, 0, 0, 0 });
             return 0;
         }
+        if (juce::SystemStats::getEnvironmentVariable ("RPITCH", "").isNotEmpty())
+        {
+            // pitch del rumble: frequenza dominante del contributo del rumble (on - off)
+            auto run = [&] (bool on, float st)
+            {
+                FoldProcessor p; setParam (p, "rumbleOn", on ? 1.0f : 0.0f); setParam (p, "rumbleType", 1); setParam (p, "rumblePitch", st); setParam (p, "rumbleTone", 600);
+                p.prepareToPlay (sr, B); std::vector<float> o; juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer mm;
+                for (int s0 = 0; s0 < N; s0 += B)
+                {
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < B; ++i) buf.setSample (c, i, kick[(size_t) (s0 + i)]);
+                    p.processBlock (buf, mm); for (int i = 0; i < B; ++i) o.push_back (buf.getSample (0, i));
+                }
+                return o;
+            };
+            const auto off = run (false, 0);
+            for (float st : { -7.0f, 0.0f, 7.0f, 12.0f })
+            {
+                const auto on = run (true, st);
+                // spettro del contributo, 4 battute, risoluzione 1 Hz circa (DFT diretta 20..400 Hz)
+                const size_t a = (size_t) per * 6, len = (size_t) per * 4;
+                double best = 0; int bf = 0;
+                for (int f = 20; f <= 400; ++f)
+                {
+                    double re = 0, im = 0;
+                    for (size_t i = 0; i < len; i += 4) { const double d = on[a + i] - off[a + i], ph = 2 * M_PI * f * (double) i / sr; re += d * std::cos (ph); im += d * std::sin (ph); }
+                    const double m = re * re + im * im; if (m > best) { best = m; bf = f; }
+                }
+                fprintf (stderr, "  rumble pitch %+5.1f st: dominant %d Hz\n", st, bf);
+            }
+            return 0;
+        }
         if (juce::SystemStats::getEnvironmentVariable ("RESOLIVE", "").isNotEmpty())
         {
             if (juce::SystemStats::getEnvironmentVariable ("CLEANKICK", "").isNotEmpty())

@@ -99,6 +99,8 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
         StringArray types; for (auto* n : rumbleir::typeNames) types.add (n);
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleType", 4 }, "Rumble Type", types, rumbleir::Hall));
     }
+    p.push_back (std::make_unique<F> (ParameterID { "rumblePitch", 14 }, "Rumble Pitch", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 0.0f,
+        A().withLabel ("st").withStringFromValueFunction ([] (float v, int) { return (v > 0.005f ? "+" : "") + String (v, 2) + " st"; })));
     p.push_back (std::make_unique<F> (ParameterID { "rumblePre", 4 }, "Rumble Pre-delay", NormalisableRange<float> (0.0f, 250.0f, 0.1f), 0.0f,
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
     p.push_back (std::make_unique<F> (ParameterID { "rumbleChar", 10 }, "Rumble Character", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pct));
@@ -559,6 +561,7 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     irTypeWanted = (int) param ("rumbleType"); irSizeWanted = param ("rumbleSize"); irCharWanted = param ("rumbleChar") * 0.01f; irCharLoaded = -1.0f;
     loadIRNow(); reso.prepare (sr); reso.ensure (maxBlock); resoLow.assign ((size_t) maxBlock, 0.0f);
     imager.prepare (sr, juce::jmax (maxBlock, samplesPerBlock));
+    rumblePitchShift.prepare (sr);
     resoKeySet = resoOctSet = resoChordSet = -1;
 
     for (auto* s : { &sMix, &sOut, &sSub }) s->reset (sr, 0.03);
@@ -1139,7 +1142,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
 
     // ---- rumble engine (dalla parte distorta, mono)
     const bool rumbleWant = param ("rumbleOn") > 0.5f;
-    if (rumbleWant && rumbleFadeS.getCurrentValue() <= 0.0f && ! rumbleFadeS.isSmoothing()) rumble.reset();   // riparte senza la vecchia coda
+    if (rumbleWant && rumbleFadeS.getCurrentValue() <= 0.0f && ! rumbleFadeS.isSmoothing()) { rumble.reset(); rumblePitchShift.reset(); }   // riparte senza la vecchia coda
     rumbleFadeS.setTargetValue (rumbleWant ? 1.0f : 0.0f);
     const bool rumbleOn = rumbleWant || rumbleFadeS.isSmoothing() || rumbleFadeS.getCurrentValue() > 0.0f;
     if (rumbleOn)
@@ -1174,6 +1177,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             }
             rs.drawGain = drawGain.data();
         }
+        rumblePitchShift.process (rumbleIn.data(), ageForRumble, len, param ("rumblePitch"));   // intonazione del suono che entra
         rumble.process (rumbleIn.data(), rumbleOut.data(), ageForRumble, len, rs);
         float rp = 0.0f; for (int i = 0; i < len; ++i) rp = juce::jmax (rp, std::abs (rumbleOut[(size_t) i]));
         rumblePeak.store (juce::jmax (rp, rumblePeak.load() * 0.9f));
