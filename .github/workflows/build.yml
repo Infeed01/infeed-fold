@@ -77,10 +77,10 @@ jobs:
         run: |
           Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
           Expand-Archive pv.zip -DestinationPath pv
-          ./pv/pluginval.exe --strictness-level 5 --skip-gui-tests --output-dir pvlog --validate "dist/FORGE KICK.vst3"
-          $a = $LASTEXITCODE; Write-Host "pluginval (audio) exit code: $a"
-          ./pv/pluginval.exe --strictness-level 5 --output-dir pvlog-gui --validate "dist/FORGE KICK.vst3"
-          $b = $LASTEXITCODE; Write-Host "pluginval (con interfaccia) exit code: $b"
+          $p1 = Start-Process ./pv/pluginval.exe -ArgumentList '--strictness-level 5 --skip-gui-tests --output-dir pvlog --validate "dist/FORGE KICK.vst3"' -Wait -PassThru -NoNewWindow
+          $a = $p1.ExitCode; Write-Host "pluginval (audio) exit code: $a"
+          $p2 = Start-Process ./pv/pluginval.exe -ArgumentList '--strictness-level 5 --output-dir pvlog-gui --validate "dist/FORGE KICK.vst3"' -Wait -PassThru -NoNewWindow
+          $b = $p2.ExitCode; Write-Host "pluginval (con interfaccia) exit code: $b"
           if ($a -ne 0 -or $b -ne 0) { exit 1 }
 
       - uses: actions/upload-artifact@v4
