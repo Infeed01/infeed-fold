@@ -1,9 +1,27 @@
 #include "WebEditor.h"
 #include "BinaryData.h"
 
+namespace
+{
+    // Windows: usa WebView2 (Edge) incluso nel plugin; i dati del browser vanno in una cartella scrivibile
+    juce::WebBrowserComponent::Options platformOptions()
+    {
+        juce::WebBrowserComponent::Options o;
+       #if JUCE_WINDOWS
+        o = o.withBackend (juce::WebBrowserComponent::Options::Backend::webview2)
+             .withWinWebView2Options (juce::WebBrowserComponent::Options::WinWebView2{}
+                 .withUserDataFolder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("INFEED FORGE KICK"))
+                 .withStatusBarDisabled()
+                 .withBuiltInErrorPageDisabled()
+                 .withBackgroundColour (juce::Colour (0xff121314)));
+       #endif
+        return o;
+    }
+}
+
 WebEditor::WebEditor (FoldProcessor& p)
     : AudioProcessorEditor (p), proc (p), bridge (p),
-      web (juce::WebBrowserComponent::Options{}
+      web (platformOptions()
                .withNativeIntegrationEnabled()
                .withKeepPageLoadedWhenBrowserIsHidden()
                .withResourceProvider ([this] (const juce::String& url) { return getResource (url); })

@@ -4,6 +4,9 @@ project(INFEED_FOLD VERSION 4.12.0)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Windows: runtime C++ statico, così il plugin non richiede il Visual C++ Redistributable
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 if(DEFINED JUCE_SOURCE_DIR_LOCAL)
     add_subdirectory(${JUCE_SOURCE_DIR_LOCAL} JUCE)
 else()
@@ -20,6 +23,12 @@ if(APPLE)
     list(APPEND FOLD_FORMATS AU)
 endif()
 
+# Windows: interfaccia con WebView2 (Edge) collegato staticamente, nessuna DLL da installare
+set(FOLD_WEBVIEW2 FALSE)
+if(WIN32)
+    set(FOLD_WEBVIEW2 TRUE)
+endif()
+
 juce_add_plugin(InfeedFold
     COMPANY_NAME "INFEED"
     BUNDLE_ID com.infeed.fold
@@ -33,7 +42,8 @@ juce_add_plugin(InfeedFold
     IS_MIDI_EFFECT FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
     AU_MAIN_TYPE kAudioUnitType_Effect
-    VST3_CATEGORIES Fx Distortion)
+    VST3_CATEGORIES Fx Distortion
+    NEEDS_WEBVIEW2 ${FOLD_WEBVIEW2})
 
 target_sources(InfeedFold PRIVATE
     Source/PluginProcessor.cpp
@@ -49,7 +59,12 @@ juce_add_binary_data(ForgeUI SOURCES
 target_compile_definitions(InfeedFold PUBLIC
     JUCE_WEB_BROWSER=1
     JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0)
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    $<$<BOOL:${WIN32}>:JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1>)
+
+if(MSVC)
+    target_compile_options(InfeedFold PRIVATE /bigobj /utf-8)
+endif()
 
 target_link_libraries(InfeedFold
     PRIVATE

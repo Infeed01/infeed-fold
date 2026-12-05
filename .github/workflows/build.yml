@@ -1,4 +1,4 @@
-name: Build macOS
+name: Build macOS + Windows
 
 on:
   push:
@@ -44,16 +44,75 @@ jobs:
           name: FORGE-KICK-mac
           path: dist/*.zip
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scarica WebView2 SDK (NuGet)
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Web.WebView2 -OutputDirectory "$env:RUNNER_TEMP\nuget" -NonInteractive
+          Get-ChildItem "$env:RUNNER_TEMP\nuget"
+
+      - name: Configura (Visual Studio 2022, x64)
+        shell: pwsh
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:RUNNER_TEMP/nuget"
+
+      - name: Compila
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Impacchetta
+        shell: pwsh
+        run: |
+          $art = "build/InfeedFold_artefacts/Release/VST3/FORGE KICK.vst3"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item -Recurse $art dist/
+          Get-ChildItem -Recurse "dist/FORGE KICK.vst3" | Select-Object FullName, Length
+          Compress-Archive -Path "dist/FORGE KICK.vst3" -DestinationPath "dist/FORGE-KICK-WIN-VST3.zip"
+
+      - name: Controllo con pluginval
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
+          Expand-Archive pv.zip -DestinationPath pv
+          ./pv/pluginval.exe --strictness-level 5 --skip-gui-tests --validate-in-process --output-dir pvlog --validate "dist/FORGE KICK.vst3"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pluginval-log
+          path: pvlog
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FORGE-KICK-win
+          path: dist/*.zip
+
+  publish:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: FORGE-KICK-*
+          path: /tmp/bin
+          merge-multiple: true
+
       - name: Pubblica i binari sul ramo "bin"
         run: |
           set -e
+          ls -la /tmp/bin
           git config user.name "build-bot"
           git config user.email "build-bot@users.noreply.github.com"
           SHA=$(git rev-parse --short HEAD)
-          mkdir -p /tmp/bin && cp dist/*.zip /tmp/bin/
           git checkout --orphan bin
           git rm -rf . > /dev/null
-          rm -rf build dist
           cp /tmp/bin/*.zip .
           echo "build $SHA" > BUILD.txt
           git add *.zip BUILD.txt
