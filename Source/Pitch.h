@@ -36,13 +36,14 @@ namespace pitch
             gainCoef = (float) (1.0 - std::exp (-1.0 / (0.002 * sr)));
             corrDecay = (float) std::exp (-1.0 / (0.002 * sr));
             phaseInc = 0.0;
+            shiftCoef = (float) (1.0 - std::exp (-1.0 / (0.005 * sr))); hitXfStep = (float) (1.0 / (0.003 * sr));
             reset();
         }
         void reset()
         {
             for (auto& r : ring) std::fill (r.begin(), r.end(), 0.0f);
             w = 0; nPending = 0; voices = {}; corr = {};
-            sinceHit = 1 << 30; phase = 0.0;
+            sinceHit = 1 << 30; phase = phaseOld = 0.0; hitXf = 0.0f; shiftAmt = 0.0f;
             for (auto& s : hil) s = {};
         }
         int lookahead() const noexcept { return L; }
@@ -69,8 +70,10 @@ namespace pitch
         // sfuma mentre la nuova entra (dissolvenza incrociata); la fine del punch sfuma con una curva morbida
         // e parte in anticipo quando la lettura sta per raggiungere l'ingresso. Ogni salto residuo viene
         // assorbito dal declicker (una correzione che si spegne in ~2 ms).
-        void renderRepitch (float* const* out, int nch, int n, float semis, const float* stMod, float glideMs, float mix)
+        void renderRepitch (float* const* out, int nch, int n, float semis, const float* stMod, float glideMs, float mixTarget)
         {
+            // Mix scorre dentro il blocco (niente zipper)
+            const float mix0 = lastMix < 0.0f ? mixTarget : lastMix; lastMix = mixTarget;
             const float glideK = glideMs > 0.5f ? (float) (1.0 / (glideMs * 0.001 * sr)) : 0.0f;
             for (int i = 0; i < n; ++i)
             {
@@ -78,13 +81,14 @@ namespace pitch
                 const juce::int64 newest = blockStart + i;          // ultimo campione già arrivato a quell'istante
                 while (nPending > 0 && pending[0] <= o)
                 {
-                    startVoice (o, nch, mix);
+                    startVoice (o, nch, mix0 + (mixTarget - mix0) * (float) i / (float) n);
                     for (int j = 1; j < nPending; ++j) pending[(size_t) j - 1] = pending[(size_t) j];
                     --nPending;
                 }
                 for (int ch = 0; ch < nch; ++ch)
                 {
                     const float pass = ring[(size_t) ch][(size_t) (o & ringMask)];
+                    const float mix = mix0 + (mixTarget - mix0) * (float) i / (float) n;
                     float y = pass + mix * (voiceSum ((size_t) ch, pass));
                     y += corr[(size_t) ch]; corr[(size_t) ch] *= corrDecay;
                     out[ch][i] = y;
@@ -172,8 +176,9 @@ namespace pitch
         }
 
         // ---- Freq shift: sul posto, senza ritardo. hits nello stesso tempo del segnale.
-        void freqShift (float* const* io, int nch, int n, const juce::uint8* hits, float semis, const float* stMod, float glideMs, float mix)
+        void freqShift (float* const* io, int nch, int n, const juce::uint8* hits, float semis, const float* stMod, float glideMs, float mixTarget)
         {
+            const float mix0 = lastMix < 0.0f ? mixTarget : lastMix; lastMix = mixTarget;
             const float glideK = glideMs > 0.5f ? (float) (1.0 / (glideMs * 0.001 * sr)) : 0.0f;
             for (int i = 0; i < n; ++i)
             {
@@ -183,16 +188,27 @@ namespace pitch
                 if (sinceHit < (1 << 30)) ++sinceHit;
                 // spostamento in Hz equivalente all'intervallo intorno a 200 Hz (zona del punch)
                 const double hz = 200.0 * (std::exp2 ((double) juce::jlimit (-24.0f, 24.0f, st) / 12.0) - 1.0);
+                // a ogni colpo l'oscillatore riparte da fase 0 (ogni kick esce uguale), con una dissolvenza di 3 ms
+                if (sinceHit == 1) { phaseOld = phase; phase = 0.0; hitXf = 1.0f; }
                 phase += hz / sr; phase -= std::floor (phase);
-                const float c = (float) std::cos (juce::MathConstants<double>::twoPi * phase);
-                const float s = (float) std::sin (juce::MathConstants<double>::twoPi * phase);
+                phaseOld += hz / sr; phaseOld -= std::floor (phaseOld);
+                // con spostamento quasi nullo l'effetto si spegne del tutto: il kick torna identico (fase compresa)
+                const float target = (float) juce::jlimit (0.0, 1.0, std::abs (hz) / 2.0);
+                shiftAmt += (target - shiftAmt) * shiftCoef;
+                const double tw = juce::MathConstants<double>::twoPi;
+                const float c = (float) std::cos (tw * phase), sn = (float) std::sin (tw * phase);
+                const float co = (float) std::cos (tw * phaseOld), so = (float) std::sin (tw * phaseOld);
                 for (int ch = 0; ch < nch; ++ch)
                 {
                     const float x = io[ch][i];
                     float re, im;
                     hil[(size_t) ch].process (x, re, im);
-                    io[ch][i] = x + mix * ((re * c - im * s) - x);
+                    float y = re * c - im * sn;
+                    if (hitXf > 0.0f) y += hitXf * ((re * co - im * so) - y);
+                    const float mix = mix0 + (mixTarget - mix0) * (float) i / (float) n;
+                    io[ch][i] = x + mix * shiftAmt * (y - x);
                 }
+                hitXf = juce::jmax (0.0f, hitXf - hitXfStep);
             }
         }
 
@@ -309,7 +325,8 @@ namespace pitch
         juce::int64 w = 0, blockStart = 0;
         std::array<juce::int64, 8> pending {};
         int nPending = 0;
-        int sinceHit = 1 << 30; double phase = 0.0, phaseInc = 0.0;
+        int sinceHit = 1 << 30; double phase = 0.0, phaseOld = 0.0, phaseInc = 0.0;
+        float hitXf = 0.0f, hitXfStep = 0.01f, shiftAmt = 0.0f, shiftCoef = 0.01f, lastMix = -1.0f;
         std::array<Hilbert, 2> hil;
     };
 }

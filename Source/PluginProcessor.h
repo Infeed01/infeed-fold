@@ -35,7 +35,8 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    // coda: rumble e risonanza continuano a suonare dopo l'ultimo kick
+    double getTailLengthSeconds() const override;
 
     int getNumPrograms() override;
     int getCurrentProgram() override { return currentProgram; }
@@ -126,6 +127,19 @@ private:
     juce::dsp::StateVariableTPTFilter<float> subPostHp, subPostHpDry;   // il gemello serve a ricavare il sub dalla stessa catena              // dopo la distorsione: toglie le basse che la distorsione crea
     juce::dsp::StateVariableTPTFilter<float> tone;
     juce::dsp::ProcessorDuplicator<juce::dsp::IIR::Filter<float>, juce::dsp::IIR::Coefficients<float>> focus;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> focusFS { 1000.0f };
+    juce::SmoothedValue<float> focusGS;
+    bool focusWasOn = false;
+    float resoFade = 0.0f;
+    juce::SmoothedValue<float> rumbleFadeS, rumbleSignS;
+    std::vector<float> rumbleGainNow;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> subFS { 70.0f };
+    std::array<float, 512> subFSteps {};   // un valore ogni 32 campioni (blocchi interni fino a 16384)
+    int expectedLatency() const;
+public:
+    void reloadProgram (int index) { forceReload = true; setCurrentProgram (index); forceReload = false; }
+private:
+    bool forceReload = false;
     float focusFreqSet = -1.0f, focusGainSet = -100.0f;
     int focusTypeSet = -1;
 public:

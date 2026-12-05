@@ -54,11 +54,11 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
                                                          StringArray { "Peak", "Low cut", "High cut", "Band" }, 0));
 
     // --- Punch Pitch (sopra il Sub keep)
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "pitchOn", 7 }, "Pitch On", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "pitchOn", 7 }, "Pitch On", false, juce::AudioParameterBoolAttributes().withAutomatable (false)));
     { StringArray m; for (auto* n : pitch::modeNames) m.add (n);
-      p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "pitchMode", 7 }, "Pitch Mode", m, 0)); }
+      p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "pitchMode", 7 }, "Pitch Mode", m, 0, juce::AudioParameterChoiceAttributes().withAutomatable (false))); }
     { StringArray m; for (auto* n : pitch::posNames) m.add (n);
-      p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "pitchPos", 7 }, "Pitch Position", m, 0)); }
+      p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "pitchPos", 7 }, "Pitch Position", m, 0, juce::AudioParameterChoiceAttributes().withAutomatable (false))); }
     p.push_back (std::make_unique<F> (ParameterID { "pitchSemi", 7 }, "Pitch", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 0.0f,
         A().withLabel ("st").withStringFromValueFunction ([] (float v, int) { return (v > 0.0049f ? "+" : "") + String (v, 2) + " st"; })));
     NormalisableRange<float> glR (0.0f, 500.0f, 1.0f); glR.setSkewForCentre (80.0f);
@@ -84,7 +84,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
     p.push_back (std::make_unique<F> (ParameterID { "out", 1 }, "Output", NormalisableRange<float> (-24.0f, 12.0f, 0.01f), 0.0f, db));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "clipMode", 2 }, "Out Clip", StringArray { "Off", "Soft", "Hard" }, 0));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "os", 1 }, "Oversampling", StringArray { "1x", "2x", "4x", "8x" }, 2));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "os", 1 }, "Oversampling", StringArray { "1x", "2x", "4x", "8x" }, 2, juce::AudioParameterChoiceAttributes().withAutomatable (false)));
 
     // --- Rumble Engine
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "rumbleOn", 3 }, "Rumble On", false));
@@ -263,13 +263,16 @@ void FoldProcessor::setCurrentProgram (int index)
 {
     if (! juce::isPositiveAndBelow (index, getNumPrograms())) return;
     // alcuni host richiamano il programma corrente da soli: non deve cancellare le modifiche dell'utente
-    if (index == currentProgram) return;
+    // (dall'interfaccia invece si può ricaricare lo stesso preset: reloadProgram)
+    if (index == currentProgram && ! forceReload) return;
+    forceReload = false;
     if (isUserPreset (index))
     {
         if (auto xml = juce::XmlDocument::parse (userPresets[index - numFactoryPresets()]))
         {
             currentProgram = index;
             applyPresetState (juce::ValueTree::fromXml (*xml), false);
+            history.undo.clear(); history.redo.clear();
         }
         return;
     }
@@ -286,6 +289,7 @@ void FoldProcessor::setCurrentProgram (int index)
         if (auto* r = apvts.getParameter (id)) r->setValueNotifyingHost (r->convertTo0to1 (v));
     setCurve (curve::shape (presets()[(size_t) index].curveShape));
     setRumbleCurve (defaultRumbleCurve());
+    history.undo.clear(); history.redo.clear();
 }
 
 juce::File FoldProcessor::userPresetDir()
@@ -340,14 +344,72 @@ juce::String FoldProcessor::getProgramBank (int i) const
 juce::ValueTree FoldProcessor::stateForPreset()
 {
     auto state = apvts.copyState();
+    state.setProperty ("stateVersion", 2, nullptr);
     state.setProperty ("curve", curve::toString (getCurve()), nullptr);
     state.setProperty ("rumbleCurve", curve::toString (getRumbleCurve()), nullptr);
     { const juce::ScopedLock sl (irLock); state.setProperty ("irPath", irPath, nullptr); }
     return state;
 }
 
-void FoldProcessor::applyPresetState (const juce::ValueTree& vt, bool keepIr)
+// ---------- progetti e preset delle versioni precedenti ----------
+// stateVersion 2 = dalla 4.10. Prima della 4.7 la lista dei riverberi era diversa e il volume del rumble
+// si faceva con i knob Duck/Pulse/Bounce: qui si converte tutto nel formato nuovo.
+static juce::ValueTree findParam (juce::ValueTree& vt, const char* id)
 {
+    for (auto c : vt) if (c.getProperty ("id").toString() == id) return c;
+    return {};
+}
+
+static void migrateState (juce::ValueTree& vt)
+{
+    if ((int) vt.getProperty ("stateVersion", 0) >= 2) return;
+    const bool from47 = findParam (vt, "rumbleSat").isValid();          // 4.7 - 4.9: già il formato nuovo
+    if (! from47)
+    {
+        // vecchi tipi: Algorithmic, Concrete Room, Warehouse, Tunnel, Plate, Metal Tank, Bunker, Custom IR, Pitch Drop, Gated, Reverse
+        static const int map[11] = { rumbleir::Hall, rumbleir::Room, rumbleir::Hall, rumbleir::Room, rumbleir::Hall, rumbleir::Metal,
+                                     rumbleir::Room, rumbleir::Custom, rumbleir::Drop, rumbleir::Gated, rumbleir::Reverse };
+        auto t = findParam (vt, "rumbleType");
+        const int oldType = t.isValid() ? juce::jlimit (0, 10, (int) std::round ((float) t.getProperty ("value", 2))) : 2;
+        if (t.isValid()) t.setProperty ("value", (float) map[oldType], nullptr);
+
+        // volume del rumble fatto con i knob -> curva disegnata equivalente
+        auto draw = findParam (vt, "rumbleDraw");
+        const bool usedKnobs = ! draw.isValid() || (float) draw.getProperty ("value", 0.0f) < 0.5f;
+        if (usedKnobs)
+        {
+            auto val = [&] (const char* id, float def) { auto c = findParam (vt, id); return c.isValid() ? (float) c.getProperty ("value", def) : def; };
+            static const float syncBeats[4] = { 0.25f, 0.5f, 1.0f, 2.0f };
+            static const float pulseBeats[9] = { 0.0f, 0.5f, 0.25f, 1.0f / 6.0f, 0.125f, 1.0f / 3.0f, 0.75f, 0.375f, 1.0f };
+            const float duckB = syncBeats[juce::jlimit (0, 3, (int) std::round (val ("rumbleSync", 2)))];
+            const float pulseB = pulseBeats[juce::jlimit (0, 8, (int) std::round (val ("rumblePulse", 2)))];
+            const float bounce = juce::jlimit (0.0f, 1.0f, val ("rumbleBounce", 50.0f) * 0.01f);
+            const float len = duckB > 1.0f ? 2.0f : 1.0f;                // lunghezza della curva in battute
+            std::vector<curve::Node> n;
+            n.push_back ({ 0.0f, -1.0f, 0.3f });                          // duck: parte da zero e risale
+            const float xd = juce::jmin (0.98f, duckB / len);
+            n.push_back ({ xd, 1.0f, 0.0f });
+            if (pulseB > 0.0f && bounce > 0.0f)
+                for (float b = duckB; b + pulseB <= len + 1.0e-4f && n.size() < 30; b += pulseB)
+                {
+                    const float x0 = b / len, x1 = juce::jmin (1.0f, (b + pulseB) / len);
+                    if (x0 <= n.back().x + 1.0e-3f) n.back().y = 1.0f - 2.0f * bounce; else n.push_back ({ x0, 1.0f - 2.0f * bounce, 0.0f });
+                    n.back().t = 0.3f;
+                    n.push_back ({ x1 - 1.0e-3f, 1.0f, 0.0f });
+                }
+            if (n.back().x < 1.0f) n.push_back ({ 1.0f, 1.0f, 0.0f });
+            vt.setProperty ("rumbleCurve", curve::toString (n), nullptr);
+            if (auto dl = findParam (vt, "rumbleDrawLen"); dl.isValid()) dl.setProperty ("value", len > 1.0f ? 1.0f : 0.0f, nullptr);
+            else { juce::ValueTree c ("PARAM"); c.setProperty ("id", "rumbleDrawLen", nullptr); c.setProperty ("value", len > 1.0f ? 1.0f : 0.0f, nullptr); vt.appendChild (c, nullptr); }
+        }
+    }
+    vt.setProperty ("stateVersion", 2, nullptr);
+}
+
+void FoldProcessor::applyPresetState (const juce::ValueTree& vtIn, bool keepIr)
+{
+    auto vt = vtIn.createCopy();
+    migrateState (vt);
     // valori dei parametri uno per uno (così l'host li vede), tranne oversampling e bypass
     for (auto* prm : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
@@ -432,7 +494,12 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto* f : { &subHpDry, &subHpHigh }) { f->prepare (spec); f->setType (juce::dsp::LinkwitzRileyFilterType::highpass); }
     for (auto* f : { &subPostHp, &subPostHpDry }) { f->prepare (spec); f->setType (juce::dsp::StateVariableTPTFilterType::highpass); f->setResonance (0.70710678f); }
     tone.prepare (spec);   tone.setType (juce::dsp::StateVariableTPTFilterType::lowpass); tone.setResonance (0.6f);
-    focus.prepare (spec);  focusFreqSet = -1.0f;
+    focus.prepare (spec);  focusFreqSet = -1.0f; focusWasOn = false;
+    resoFade = 0.0f; rumbleFadeS.reset (sr, 0.02); rumbleFadeS.setCurrentAndTargetValue (0.0f);
+    rumbleSignS.reset (sr, 0.01); rumbleSignS.setCurrentAndTargetValue (param ("rumbleInv") > 0.5f ? -1.0f : 1.0f);
+    rumbleGainNow.assign ((size_t) juce::jmax (maxBlock, samplesPerBlock) + 8, 0.0f);
+    subFS.reset (sr, 0.03); subFS.setCurrentAndTargetValue (juce::jmax (20.0f, param ("sub")));
+    focusFS.reset (sr, 0.03); focusGS.reset (sr, 0.03);
     dryDelay.prepare (spec); lowDelay.prepare (spec);
 
     dryBuf.setSize ((int) nch, maxBlock); lowBuf.setSize ((int) nch, maxBlock); highBuf.setSize ((int) nch, maxBlock);
@@ -490,6 +557,23 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     currentOs = -1;
     updateOversampling ((int) param ("os"));
+    updatePitchRouting();   // la latenza giusta arriva all'host già qui, non solo quando parte l'audio
+}
+
+double FoldProcessor::getTailLengthSeconds() const
+{
+    double t = 0.0;
+    if (apvts.getRawParameterValue ("rumbleOn")->load() > 0.5f) t = juce::jmax (t, 1.0 + 8.0 * (double) apvts.getRawParameterValue ("rumbleSize")->load());
+    if (apvts.getRawParameterValue ("resoOn")->load() > 0.5f) t = juce::jmax (t, 0.001 * (double) apvts.getRawParameterValue ("resoDecay")->load() * 1.5);
+    return t;
+}
+
+int FoldProcessor::expectedLatency() const
+{
+    const int os = juce::jlimit (0, 3, (int) apvts.getRawParameterValue ("os")->load());
+    const int osL = oversamplers[(size_t) os] ? juce::roundToInt (oversamplers[(size_t) os]->getLatencyInSamples()) : 0;
+    const bool rep = apvts.getRawParameterValue ("pitchOn")->load() > 0.5f && (int) apvts.getRawParameterValue ("pitchMode")->load() == pitch::Repitch;
+    return osL + (rep ? pitchLookahead : 0);
 }
 
 // Re-pitch ha bisogno di leggere avanti: aggiunge un ritardo fisso (compensato dall'host) solo quando è acceso.
@@ -551,10 +635,12 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         pin = juce::jmax (pin, buffer.getMagnitude (ch, 0, buffer.getNumSamples()));
     phaseMeterIn (buffer);
 
-    for (int start = 0; start < buffer.getNumSamples(); start += maxBlock)
+    const int chunk = juce::jmin (maxBlock, 4096);
+    for (int start = 0; start < buffer.getNumSamples(); start += chunk)
     {
-        processChunk (buffer, start, juce::jmin (maxBlock, buffer.getNumSamples() - start));
-        blockPpq += juce::jmin (maxBlock, buffer.getNumSamples() - start) / sr * hostBpm / 60.0;
+        const int len = juce::jmin (chunk, buffer.getNumSamples() - start);
+        processChunk (buffer, start, len);
+        blockPpq += len / sr * hostBpm / 60.0;
     }
 
     {
@@ -602,7 +688,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     const bool neutral = param ("drive") < 0.005f && std::abs (param ("bias")) < 1.0e-4f && (! useB || param ("driveB") < 0.005f)
                       && std::abs (trans) < 1.0e-4f && std::abs (tail) < 1.0e-4f && ! useFocus && ! useGate && param ("pitchOn") < 0.5f
                       && ! useSub && std::abs (param ("highGain")) < 0.05f && ! useTone && param ("mix") > 99.95f
-                      && std::abs (param ("out")) < 0.005f && clipMode == 0 && param ("rumbleOn") < 0.5f && param ("resoOn") < 0.5f
+                      && std::abs (param ("out")) < 0.005f && clipMode == 0 && param ("rumbleOn") < 0.5f && param ("resoOn") < 0.5f && resoFade <= 0.0f && rumbleFadeS.getCurrentValue() <= 0.0f
                       && param ("curveOn") < 0.5f && param ("envOn") < 0.5f && param ("lfoOn") < 0.5f;
     sBypass.setTargetValue (param ("bypass") > 0.5f || neutral ? 1.0f : 0.0f);
     const bool swapAB = param ("swapStages") > 0.5f;
@@ -747,20 +833,30 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
 
     if (useSub)
     {
-        subHpDry.setCutoffFrequency (subF); subHpHigh.setCutoffFrequency (subF);
+        // frequenza del Sub Keep che scorre (niente zipper): un valore ogni 32 campioni, uguale per tutti i filtri
+        subFS.setTargetValue (juce::jmax (20.0f, subF));
+        for (int s0 = 0, k = 0; s0 < len; s0 += 32, ++k) subFSteps[(size_t) k] = subFS.skip (juce::jmin (32, len - s0));
+        auto byChunks = [&] (auto& filter, juce::dsp::AudioBlock<float> blk)
+        {
+            for (int s0 = 0, k = 0; s0 < len; s0 += 32, ++k)
+            {
+                filter.setCutoffFrequency (subFSteps[(size_t) k]);
+                auto sb = blk.getSubBlock ((size_t) s0, (size_t) juce::jmin (32, len - s0));
+                filter.process (juce::dsp::ProcessContextReplacing<float> (sb));
+            }
+        };
         // sub = ingresso pulito meno la sua parte alta (complementare: nessuno sfasamento del low end)
         for (int ch = 0; ch < nch; ++ch) lowBuf.copyFrom (ch, 0, dryBuf, ch, 0, len);
-        subHpDry.process (juce::dsp::ProcessContextReplacing<float> (lowBlock));
+        byChunks (subHpDry, lowBlock);
         // stessa catena della parte alta (passa-alto del crossover + passa-alto dopo la distorsione):
         // così sub + parte alta (non distorta) ridanno esattamente l'ingresso
-        subPostHpDry.setCutoffFrequency (subF);
-        subPostHpDry.process (juce::dsp::ProcessContextReplacing<float> (lowBlock));
+        byChunks (subPostHpDry, lowBlock);
         for (int ch = 0; ch < nch; ++ch)
         {
             auto* lo = lowBuf.getWritePointer (ch); const auto* d = dryBuf.getReadPointer (ch);
             for (int i = 0; i < len; ++i) lo[i] = d[i] - lo[i];
         }
-        subHpHigh.process (juce::dsp::ProcessContextReplacing<float> (highBlock));
+        byChunks (subHpHigh, highBlock);
         for (int ch = 0; ch < nch; ++ch)
         {
             dryBuf.copyFrom (ch, 0, lowBuf, ch, 0, len);
@@ -783,24 +879,36 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     if (pitchOn && pitchPos == 0 && pitchMode == pitch::FreqShift)
         punchPitch.freqShift (hp, nch, len, hitFlags.data(), pitchSemi, pitchMod.data(), pitchGlide, pitchMixV);
 
-    // ---- focus: EQ a campana prima della distorsione
-    if (useFocus)
+    // ---- focus: filtro prima della distorsione (solo sulla parte sopra il Sub Keep)
+    // frequenza e guadagno scorrono (niente zipper), coefficienti senza allocazioni (ArrayCoefficients),
+    // cambiare tipo non azzera il filtro (niente click)
+    if (useFocus || focusWasOn)
     {
-        if (fF != focusFreqSet || fG != focusGainSet || fT != focusTypeSet)
+        if (! focusWasOn) { focusFS.setCurrentAndTargetValue (fF); focusGS.setCurrentAndTargetValue (useFocus ? fG : 0.0f); focus.reset(); }
+        focusWasOn = useFocus || focusGS.isSmoothing();
+        focusFS.setTargetValue (fF);
+        focusGS.setTargetValue (useFocus ? fG : 0.0f);
+        using AC = juce::dsp::IIR::ArrayCoefficients<float>;
+        for (int s0 = 0; s0 < len; s0 += 32)
         {
-            using Co = juce::dsp::IIR::Coefficients<float>;
-            const float q = focusQ (fG);
-            switch (fT)
+            const int m = juce::jmin (32, len - s0);
+            const float f = focusFS.skip (m), g = focusGS.skip (m);
+            if (f != focusFreqSet || g != focusGainSet || fT != focusTypeSet)
             {
-                case 1:  *focus.state = *Co::makeHighPass (sr, fF, q); break;   // Low cut
-                case 2:  *focus.state = *Co::makeLowPass  (sr, fF, q); break;   // High cut
-                case 3:  *focus.state = *Co::makeBandPass (sr, fF, q); break;   // Band
-                default: *focus.state = *Co::makePeakFilter (sr, fF, 0.9f, juce::Decibels::decibelsToGain (fG)); break;
+                const float q = focusQ (g);
+                switch (fT)
+                {
+                    case 1:  *focus.state = AC::makeHighPass (sr, f, q); break;   // Low cut
+                    case 2:  *focus.state = AC::makeLowPass  (sr, f, q); break;   // High cut
+                    case 3:  *focus.state = AC::makeBandPass (sr, f, q); break;   // Band
+                    default: *focus.state = AC::makePeakFilter (sr, f, 0.9f, juce::Decibels::decibelsToGain (g)); break;
+                }
+                focusFreqSet = f; focusGainSet = g; focusTypeSet = fT;
             }
-            if (fT != focusTypeSet) focus.reset();
-            focusFreqSet = fF; focusGainSet = fG; focusTypeSet = fT;
+            auto sub = highBlock.getSubBlock ((size_t) s0, (size_t) m);
+            focus.process (juce::dsp::ProcessContextReplacing<float> (sub));
         }
-        focus.process (juce::dsp::ProcessContextReplacing<float> (highBlock));
+        if (! useFocus && ! focusGS.isSmoothing() && fT == 0) focusWasOn = false;
     }
 
     for (int ch = 0; ch < nch; ++ch)
@@ -909,13 +1017,20 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     // rispetto al kick originale): un passa-alto sulla parte distorta le toglie, così il low end resta in fase.
     if (useSub)
     {
-        subPostHp.setCutoffFrequency (subF);
         auto hb = juce::dsp::AudioBlock<float> (highBuf).getSubsetChannelBlock (0, (size_t) nch).getSubBlock (0, (size_t) len);
-        subPostHp.process (juce::dsp::ProcessContextReplacing<float> (hb));
+        for (int s0 = 0, k = 0; s0 < len; s0 += 32, ++k)
+        {
+            subPostHp.setCutoffFrequency (subFSteps[(size_t) k]);
+            auto sb = hb.getSubBlock ((size_t) s0, (size_t) juce::jmin (32, len - s0));
+            subPostHp.process (juce::dsp::ProcessContextReplacing<float> (sb));
+        }
     }
 
     // ---- risonanza in tonalità (sulla parte distorta)
-    if (param ("resoOn") > 0.5f)
+    // Resonance accesa/spenta con una dissolvenza (niente taglio netto); riaccendendola riparte pulita
+    const bool resoWant = param ("resoOn") > 0.5f;
+    if (resoWant && resoFade <= 0.0f) reso.reset();
+    if (resoWant || resoFade > 0.0f)
     {
         const int key = (int) param ("resoKey"), oct = (int) param ("resoOct"), chord = (int) param ("resoChord");
         if (key != resoKeySet || oct != resoOctSet || chord != resoChordSet)
@@ -930,11 +1045,17 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             for (int i = 0; i < len; ++i) resoLow[(size_t) i] = nch > 1 ? 0.5f * (lowBuf.getSample (0, i) + lowBuf.getSample (1, i)) : lowBuf.getSample (0, i);
             lowMono = resoLow.data();
         }
+        rz.fadeFrom = resoFade;
+        resoFade = juce::jlimit (0.0f, 1.0f, resoFade + (resoWant ? 1.0f : -1.0f) * (float) len / (float) (0.02 * sr));
+        rz.fadeTo = resoFade;
         reso.process (highBuf.getArrayOfWritePointers(), nch, len, rz, lowMono);
     }
 
     // ---- rumble engine (dalla parte distorta, mono)
-    const bool rumbleOn = param ("rumbleOn") > 0.5f;
+    const bool rumbleWant = param ("rumbleOn") > 0.5f;
+    if (rumbleWant && rumbleFadeS.getCurrentValue() <= 0.0f && ! rumbleFadeS.isSmoothing()) rumble.reset();   // riparte senza la vecchia coda
+    rumbleFadeS.setTargetValue (rumbleWant ? 1.0f : 0.0f);
+    const bool rumbleOn = rumbleWant || rumbleFadeS.isSmoothing() || rumbleFadeS.getCurrentValue() > 0.0f;
     if (rumbleOn)
     {
         for (int i = 0; i < len; ++i)
@@ -972,8 +1093,9 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         rumblePeak.store (juce::jmax (rp, rumblePeak.load() * 0.9f));
     }
 
-    const float rumbleSign = param ("rumbleInv") > 0.5f ? -1.0f : 1.0f;
+    rumbleSignS.setTargetValue (param ("rumbleInv") > 0.5f ? -1.0f : 1.0f);
     const bool trackEnv = rumbleOn;
+    for (int i = 0; i < len; ++i) rumbleGainNow[(size_t) i] = rumbleSignS.getNextValue() * rumbleFadeS.getNextValue();
     // ---- somma, mix, uscita, bypass
     for (int i = 0; i < len; ++i)
     {
@@ -990,7 +1112,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             float y = dry + (wet - dry) * mix;
             if (rumbleOn)
             {
-                const float r = rumbleOut[(size_t) i] * rumbleSign;
+                const float r = rumbleOut[(size_t) i] * rumbleGainNow[(size_t) i];
                 if (ch == 0)
                 {
                     // fase tra kick e rumble sulle basse (sotto ~150 Hz): +1 = in fase, -1 = si cancellano
@@ -1007,7 +1129,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             buffer.setSample (ch, start + i, y + (raw - y) * bp);
             if (ch == 0 && trackEnv)
             {
-                const float r = rumbleOut[(size_t) i] * rumbleSign * outG;
+                const float r = rumbleOut[(size_t) i] * rumbleGainNow[(size_t) i] * outG;
                 envK = juce::jmax (envK, std::abs (y - r));   // kick (senza rumble)
                 envR = juce::jmax (envR, std::abs (r));
             }
@@ -1076,6 +1198,7 @@ void FoldProcessor::loadUserIR (const juce::File& f)
 void FoldProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    state.setProperty ("stateVersion", 2, nullptr);
     state.setProperty ("program", currentProgram, nullptr);
     state.setProperty ("uiPage", uiPage.load(), nullptr);
     state.setProperty ("curve", curve::toString (getCurve()), nullptr);
@@ -1090,6 +1213,7 @@ void FoldProcessor::setStateInformation (const void* data, int sizeInBytes)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto vt = juce::ValueTree::fromXml (*xml);
+            migrateState (vt);
             currentProgram = juce::jlimit (0, juce::jmax (0, getNumPrograms() - 1), (int) vt.getProperty ("program", 0));
             uiPage = juce::jlimit (0, 4, (int) vt.getProperty ("uiPage", 0));
             apvts.replaceState (vt);
@@ -1097,6 +1221,8 @@ void FoldProcessor::setStateInformation (const void* data, int sizeInBytes)
             setCurve (curve::fromString (vt.getProperty ("curve", curve::toString (curve::flat())).toString()));
             setRumbleCurve (curve::fromString (vt.getProperty ("rumbleCurve", curve::toString (defaultRumbleCurve())).toString()));
             irTypeLoaded = -1; triggerAsyncUpdate();
+            setLatencySamples (expectedLatency());          // l'host la conosce subito
+            history.undo.clear(); history.redo.clear();     // Cmd+Z non torna a uno stato di un altro progetto
         }
 }
 

@@ -240,6 +240,23 @@ int main()
         }
         return 0;
     }
+    if (juce::SystemStats::getEnvironmentVariable ("MIGRATE", "").isNotEmpty())
+    {
+        // stato di un progetto vecchio (4.5): Warehouse, duck 1/4, pulse 1/16, bounce 55
+        FoldProcessor p;
+        juce::ValueTree vt (p.apvts.state.getType());
+        auto add = [&] (const char* id, float v) { juce::ValueTree c ("PARAM"); c.setProperty ("id", id, nullptr); c.setProperty ("value", v, nullptr); vt.appendChild (c, nullptr); };
+        add ("rumbleOn", 1); add ("rumbleType", 2); add ("rumbleSync", 2); add ("rumblePulse", 2); add ("rumbleBounce", 55); add ("drive", 12);
+        juce::MemoryBlock mb; if (auto xml = vt.createXml()) juce::AudioProcessor::copyXmlToBinary (*xml, mb);
+        p.setStateInformation (mb.getData(), (int) mb.getSize());
+        fprintf (stderr, "  migrate: rumbleType -> %s, curve %s, drawLen %s\n", p.apvts.getParameter ("rumbleType")->getCurrentValueAsText().toRawUTF8(),
+                 curve::toString (p.getRumbleCurve()).toRawUTF8(), p.apvts.getParameter ("rumbleDrawLen")->getCurrentValueAsText().toRawUTF8());
+        // stato nuovo: non deve cambiare
+        juce::MemoryBlock nb; p.getStateInformation (nb);
+        FoldProcessor q; q.setStateInformation (nb.getData(), (int) nb.getSize());
+        fprintf (stderr, "  migrate: reload new state -> %s\n", q.apvts.getParameter ("rumbleType")->getCurrentValueAsText().toRawUTF8());
+        return 0;
+    }
     if (juce::SystemStats::getEnvironmentVariable ("METAL", "").isNotEmpty())
     {
         // Metal vs Metal Lock su un kick che scende da 180 a 45 Hz: scrive le due uscite per l'analisi

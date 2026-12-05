@@ -376,12 +376,16 @@ public:
         const int type = juce::jlimit (0, numTypes - 1, s.type);
         if (type != lastType) { fdn.reset(); metal.reset(); dropper.reset(); lastType = type; }
         const int pd = juce::jlimit (0, (int) pre.size() - 2, (int) (s.preMs * 0.001f * (float) sr));
-        const float g = juce::Decibels::decibelsToGain (s.driveDb);
+        const float gTarget = juce::Decibels::decibelsToGain (s.driveDb);
+        if (gPrev < 0.0f) gPrev = gTarget;
+        const float gStart = gPrev; gPrev = gTarget;
+        const float g = gTarget;
         for (int i = 0; i < n; ++i)
         {
             pre[(size_t) preW] = in[i];
             int r = preW - pd; if (r < 0) r += (int) pre.size();
-            m[i] = s.satPre ? std::tanh (pre[(size_t) r] * g) : pre[(size_t) r];
+            const float gi = gStart + (gTarget - gStart) * (float) i / (float) n;
+            m[i] = s.satPre ? std::tanh (pre[(size_t) r] * gi) : pre[(size_t) r];
             preW = (preW + 1) % (int) pre.size();
         }
 
@@ -410,11 +414,14 @@ public:
         const float tg = (type == Custom && customGenerated.load() ? typeGain[Room] : typeGain[type]) * (s.satPre ? preSatGain : 1.0f);
 
         lp1.setCutoffFrequency (s.tone); lp2.setCutoffFrequency (s.tone);
-        const float lvl = s.level * postSatGain;
+        const float lvlT = s.level * postSatGain;
+        if (lvlPrev < 0.0f) lvlPrev = lvlT;
+        const float lvl0 = lvlPrev; lvlPrev = lvlT;
         for (int i = 0; i < n; ++i)
         {
+            const float u = (float) i / (float) n, lvl = lvl0 + (lvlT - lvl0) * u, gi = gStart + (gTarget - gStart) * u;
             float x = m[i] * tg;
-            if (! s.satPre) x = std::tanh (x * g);
+            if (! s.satPre) x = std::tanh (x * gi);
             x = hp.processSample (0, lp2.processSample (0, lp1.processSample (0, x)));
             const float target = s.drawGain != nullptr ? 1.0f - s.depth * (1.0f - s.drawGain[i]) : 1.0f;
             duck += (target - duck) * 0.05f;
@@ -429,7 +436,7 @@ private:
     juce::dsp::StateVariableTPTFilter<float> lp1, lp2, hp;
     juce::AudioBuffer<float> mono;
     std::vector<float> pre; int preW = 0, lastType = -1;
-    float duck = 1.0f;
+    float duck = 1.0f, gPrev = -1.0f, lvlPrev = -1.0f;
     std::atomic<bool> customGenerated { true };
 };
 
@@ -493,12 +500,15 @@ public:
                 freqs[(size_t) nVoices++] = 440.0f * std::pow (2.0f, (float) (root + iv[chord][k] - 69) / 12.0f);
     }
 
-    struct Settings { float amount = 0.35f, decaySec = 0.7f, damp = 0.45f; int material = 0; float inharm = 0.0f, strike = 0.5f, clean = 0.0f; };
+    struct Settings { float amount = 0.35f, decaySec = 0.7f, damp = 0.45f; int material = 0; float inharm = 0.0f, strike = 0.5f, clean = 0.0f;
+                      float fadeFrom = 1.0f, fadeTo = 1.0f; };   // dissolvenza di accensione/spegnimento su questo blocco
 
     // lowMono: la parte sub (per il ducking di Clean), può essere nullptr
     void process (float* const* ch, int nch, int n, const Settings& s, const float* lowMono)
     {
-        if (nVoices == 0 || s.amount <= 0.0f) return;
+        if (nVoices == 0 || (s.amount <= 0.0f && lastAmount <= 0.0f)) { lastAmount = s.amount; return; }
+        // Amount scorre dentro il blocco (niente zipper)
+        amountFrom = lastAmount < 0.0f ? s.amount : lastAmount; lastAmount = s.amount;
         const int mat = juce::jlimit (0, reso::numMaterials - 1, s.material);
         if (mat != lastMaterial)
         {
@@ -543,7 +553,7 @@ public:
                     h[1] = hpA * h[1] + (1.0f - hpA) * y; y -= h[1];
                     y *= duck;
                 }
-                ch[c][i] += y;
+                ch[c][i] += y * (s.fadeFrom + (s.fadeTo - s.fadeFrom) * (float) i / (float) n);
                 acc[(size_t) c][(size_t) i] = 0.0f;
             }
         }
@@ -596,9 +606,10 @@ private:
             const float period = (float) sr / f0;
             const float delay = juce::jlimit (2.0f, (float) bufLen - 2.0f, period - apDelay);
             const float fb = std::pow (10.0f, -3.0f * period / ((float) sr * juce::jmax (0.02f, s.decaySec)));
-            const float gain = s.amount / (float) nVoices;
+            const float g0 = amountFrom / (float) nVoices, g1 = s.amount / (float) nVoices;
             for (int i = 0; i < n; ++i)
             {
+                const float gain = g0 + (g1 - g0) * (float) i / (float) n;
                 float rp = (float) L.w - delay; if (rp < 0) rp += (float) bufLen;
                 const int i0 = (int) rp; const float fr = rp - (float) i0;
                 float y = L.buf[(size_t) i0] + fr * (L.buf[(size_t) ((i0 + 1) % bufLen)] - L.buf[(size_t) i0]);
@@ -615,7 +626,7 @@ private:
 
     void processModal (int c, const float* e, int n, const Settings& s, int mat)
     {
-        const float gain = s.amount / (float) nVoices * reso::materialGain[mat];
+        const float mg = reso::materialGain[mat] / (float) nVoices;
         // colpo: oltre al segnale, un rumore che segue l'attacco del kick fa suonare sempre tutti i modi
         // (i modi sono stretti: senza questo suonerebbero solo se il kick ha armoniche proprio su quelle note)
         auto& st0 = noiseState[(size_t) c];
@@ -656,6 +667,7 @@ private:
                     const double o = (double) c1[k] * st.y1[k] - (double) c2[k] * st.y2[k] + (double) gi[k] * ex[(size_t) i];
                     st.y2[k] = st.y1[k]; st.y1[k] = o; y += o;
                 }
+                const float gain = (amountFrom + (s.amount - amountFrom) * (float) i / (float) n) * mg;
                 acc[(size_t) c][(size_t) i] += std::tanh ((float) y * gain * 2.0f) * 0.5f;
             }
         }
@@ -675,6 +687,7 @@ private:
     std::vector<float> inSnap;
     std::array<float, maxVoices> freqs {};
     int nVoices = 0, lastMaterial = -1;
+    float lastAmount = -1.0f, amountFrom = 0.0f;
     double sr = 44100.0;
 };
 

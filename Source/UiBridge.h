@@ -15,6 +15,12 @@ public:
                 params.push_back (r);
         lastSent.assign (params.size(), -1.0f);
     }
+    // finestra chiusa a metà di un gesto: chiude il gesto, altrimenti l'automazione dell'host resta "toccata"
+    ~UiBridge()
+    {
+        for (juce::HashMap<juce::String, float>::Iterator it (gestureStart); it.next();)
+            if (auto* r = proc.apvts.getParameter (it.getKey())) r->endChangeGesture();
+    }
 
     juce::HashMap<juce::String, float> gestureStart;   // valore all'inizio di ogni gesto (per Cmd+Z)
 
@@ -185,7 +191,7 @@ public:
         else if (t == "nudge" && r != nullptr) nudge (*r, (int) msg.getProperty ("d", 1), (bool) msg.getProperty ("fine", false));
         else if (t == "program")
         {
-            proc.setCurrentProgram ((int) msg.getProperty ("i", 0));
+            proc.reloadProgram ((int) msg.getProperty ("i", 0));   // anche lo stesso preset: lo ricarica
             proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
         }
         else if (t == "page") proc.uiPage = juce::jlimit (0, 4, (int) msg.getProperty ("i", 0));
