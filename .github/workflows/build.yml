@@ -77,14 +77,19 @@ jobs:
         run: |
           Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
           Expand-Archive pv.zip -DestinationPath pv
-          ./pv/pluginval.exe --strictness-level 5 --skip-gui-tests --validate-in-process --output-dir pvlog --validate "dist/FORGE KICK.vst3"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./pv/pluginval.exe --strictness-level 5 --skip-gui-tests --output-dir pvlog --validate "dist/FORGE KICK.vst3"
+          $a = $LASTEXITCODE; Write-Host "pluginval (audio) exit code: $a"
+          ./pv/pluginval.exe --strictness-level 5 --output-dir pvlog-gui --validate "dist/FORGE KICK.vst3"
+          $b = $LASTEXITCODE; Write-Host "pluginval (con interfaccia) exit code: $b"
+          if ($a -ne 0 -or $b -ne 0) { exit 1 }
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pluginval-log
-          path: pvlog
+          path: |
+            pvlog
+            pvlog-gui
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
