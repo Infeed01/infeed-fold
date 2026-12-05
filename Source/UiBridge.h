@@ -106,6 +106,29 @@ public:
         m->setProperty ("cpu", round3 ((float) proc.loadMeter.getLoadAsProportion()));
         o->setProperty ("m", juce::var (m));
 
+        // Layer Lock: misure sul low end rispetto al sub in sidechain
+        {
+            auto& L = proc.lock;
+            auto* k = new juce::DynamicObject();
+            k->setProperty ("sc", proc.scConnected.load());
+            k->setProperty ("now", round3 (L.nowDb.load()));
+            k->setProperty ("best", round3 (L.bestDb.load()));
+            k->setProperty ("rho", round3 (L.corrNow.load()));
+            k->setProperty ("rel", round3 (L.layerRelDb.load()));
+            k->setProperty ("st", L.learnState.load());
+            k->setProperty ("pr", round3 (L.learnProgress.load()));
+            k->setProperty ("lat", proc.getLatencySamples());
+            if (proc.uiPage.load() == 5)
+            {
+                juce::Array<juce::var> pj, ev;
+                const int n = L.viewN.load();
+                for (int j = 0; j < n; ++j) { pj.add (round3 (L.viewProj[(size_t) j].load())); ev.add (round3 (L.viewEnv[(size_t) j].load())); }
+                k->setProperty ("pj", pj); k->setProperty ("ev", ev);
+                k->setProperty ("step", round3 ((float) L.lagStepMs()));
+            }
+            o->setProperty ("lk", juce::var (k));
+        }
+
         // forma d'onda in ingresso dall'ultimo colpo (per lo schermo CRT)
         const int w = proc.scopeWrite.load (std::memory_order_acquire);
         const int h = proc.scopeHitPos.load();
@@ -194,7 +217,8 @@ public:
             proc.reloadProgram ((int) msg.getProperty ("i", 0));   // anche lo stesso preset: lo ricarica
             proc.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
         }
-        else if (t == "page") proc.uiPage = juce::jlimit (0, 4, (int) msg.getProperty ("i", 0));
+        else if (t == "page") proc.uiPage = juce::jlimit (0, 5, (int) msg.getProperty ("i", 0));
+        else if (t == "learn") proc.requestLearn();
         else if (t == "savePreset") proc.saveUserPreset (msg.getProperty ("name", "").toString(), msg.getProperty ("bank", "").toString());
         else if (t == "rescan") proc.rescanUserPresets();
         else if (t == "deletePreset") proc.deleteUserPreset ((int) msg.getProperty ("i", -1));

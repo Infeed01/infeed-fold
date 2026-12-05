@@ -8,6 +8,7 @@
 #include "Curve.h"
 #include "Undo.h"
 #include "Mod.h"
+#include "LayerLock.h"
 
 struct Preset
 {
@@ -20,7 +21,7 @@ class FoldProcessor : public juce::AudioProcessor, private juce::AsyncUpdater, p
 {
 public:
     FoldProcessor();
-    ~FoldProcessor() override { stopTimer(); cancelPendingUpdate(); }
+    ~FoldProcessor() override { stopTimer(); cancelPendingUpdate(); lockApplier.cancelPendingUpdate(); }
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -196,7 +197,22 @@ private:
     void loadIRNow();
 public:
     void reloadIRForTest() { loadIRNow(); }
+
+    // ---- Layer Lock (allineamento al sub in sidechain)
+    LayerLock lock;
+    std::atomic<bool> scConnected { false };          // il sidechain è collegato dall'host
+    void requestLearn();                              // dal thread dei messaggi
+    void applyLearn();                                // dal thread dei messaggi: scrive il risultato nei parametri
+    static bool isLockParam (const juce::String& id) { return id.startsWith ("lock"); }
 private:
+    struct LockApplier : juce::AsyncUpdater
+    {
+        explicit LockApplier (FoldProcessor& p) : owner (p) {}
+        void handleAsyncUpdate() override { owner.applyLearn(); }
+        FoldProcessor& owner;
+    } lockApplier { *this };
+    std::atomic<bool> lockApplyPending { false };
+    bool lockActive = false;
 
     juce::SmoothedValue<float> sDriveA, sDriveB, sBias, sCharA, sCharB;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> sMix, sOut, sSub, sAuto;
