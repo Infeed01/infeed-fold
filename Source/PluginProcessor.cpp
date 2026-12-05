@@ -182,6 +182,15 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
         dests, 0));
     p.push_back (std::make_unique<F> (ParameterID { "curveDepth", 5 }, "Curve Depth", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 100.0f, bip));
 
+    // --- Layer Lock: allinea questo layer al sub che arriva in sidechain
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "lockOn", 14 }, "Layer Lock On", false, juce::AudioParameterBoolAttributes().withAutomatable (false)));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "lockInv", 14 }, "Lock Polarity", false));
+    p.push_back (std::make_unique<F> (ParameterID { "lockRot", 14 }, "Lock Rotate", NormalisableRange<float> (-90.0f, 90.0f, 0.1f), 0.0f,
+        A().withStringFromValueFunction ([] (float v, int) { return (v > 0.049f ? "+" : "") + String (v, 1) + juce::String::fromUTF8 ("\u00b0"); })));
+    p.push_back (std::make_unique<F> (ParameterID { "lockDelay", 14 }, "Lock Delay", NormalisableRange<float> (-LayerLock::maxDelayMs, LayerLock::maxDelayMs, 0.001f), 0.0f,
+        A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return (v > 0.0005f ? "+" : "") + String (v, 2) + " ms"; })));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "lockLearnTime", 14 }, "Learn Delay", true, juce::AudioParameterBoolAttributes().withAutomatable (false)));
+
     return { p.begin(), p.end() };
 }
 
@@ -280,7 +289,7 @@ void FoldProcessor::setCurrentProgram (int index)
     // prima tutto ai valori di default, poi i valori del preset
     for (auto* prm : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
-            if (r->getParameterID() != "os" && r->getParameterID() != "bypass") r->setValueNotifyingHost (r->getDefaultValue());
+            if (r->getParameterID() != "os" && r->getParameterID() != "bypass" && ! isLockParam (r->getParameterID())) r->setValueNotifyingHost (r->getDefaultValue());
     // i preset di fabbrica sono stati creati con i vecchi default (Laser, Drive 12/6 dB, Output -6 dB)
     if (index > 0)
         for (auto [id, v] : std::initializer_list<std::pair<const char*, float>> { {"shape", (float) fold::Model::Laser}, {"drive", 12.0f}, {"driveB", 6.0f}, {"out", -6.0f} })
@@ -415,7 +424,7 @@ void FoldProcessor::applyPresetState (const juce::ValueTree& vtIn, bool keepIr)
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
         {
             const auto id = r->getParameterID();
-            if (id == "os" || id == "bypass") continue;
+            if (id == "os" || id == "bypass" || isLockParam (id)) continue;   // Layer Lock dipende dal progetto, non dal suono
             float v = r->convertFrom0to1 (r->getDefaultValue());
             for (const auto& child : vt)
                 if (child.getProperty ("id").toString() == id) { v = (float) child.getProperty ("value", v); break; }
@@ -461,7 +470,8 @@ bool FoldProcessor::deleteUserPreset (int index)
 
 FoldProcessor::FoldProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
-                                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+                                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                                       .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)),
       apvts (*this, nullptr, "PARAMS", createLayout())
 {
     rebuildLut(); rebuildLut();
@@ -473,6 +483,12 @@ bool FoldProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto out = layouts.getMainOutputChannelSet();
     if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo()) return false;
+    if (layouts.inputBuses.size() > 1)
+    {
+        // sidechain (Layer Lock): spento, mono o stereo
+        const auto sc = layouts.getChannelSet (true, 1);
+        if (! sc.isDisabled() && sc != juce::AudioChannelSet::mono() && sc != juce::AudioChannelSet::stereo()) return false;
+    }
     return layouts.getMainInputChannelSet() == out;
 }
 
@@ -555,6 +571,8 @@ void FoldProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     dcX = { 0, 0 }; dcY = { 0, 0 }; stA = {}; stB = {};
     envDrive = envFast = envSlow = gateEnv = 0.0f; envPeak = 1e-3f; gateGain = 1.0f; eDry = eWet = 0.0f;
 
+    lock.prepare (sr, pitchLookahead + 1024);
+    lockActive = false;
     currentOs = -1;
     updateOversampling ((int) param ("os"));
     updatePitchRouting();   // la latenza giusta arriva all'host già qui, non solo quando parte l'audio
@@ -573,7 +591,8 @@ int FoldProcessor::expectedLatency() const
     const int os = juce::jlimit (0, 3, (int) apvts.getRawParameterValue ("os")->load());
     const int osL = oversamplers[(size_t) os] ? juce::roundToInt (oversamplers[(size_t) os]->getLatencyInSamples()) : 0;
     const bool rep = apvts.getRawParameterValue ("pitchOn")->load() > 0.5f && (int) apvts.getRawParameterValue ("pitchMode")->load() == pitch::Repitch;
-    return osL + (rep ? pitchLookahead : 0);
+    const bool lk = apvts.getRawParameterValue ("lockOn")->load() > 0.5f;
+    return osL + (rep ? pitchLookahead : 0) + (lk ? lock.latency() : 0);
 }
 
 // Re-pitch ha bisogno di leggere avanti: aggiunge un ritardo fisso (compensato dall'host) solo quando è acceso.
@@ -583,11 +602,20 @@ void FoldProcessor::updatePitchRouting()
     const bool on = param ("pitchOn") > 0.5f;
     const bool rep = on && (int) param ("pitchMode") == pitch::Repitch;
     const int key = rep ? ((int) param ("pitchPos") == 0 ? 1 : 2) : 0;
+    // Layer Lock acceso/spento: cambia solo la latenza finale (il resto non va azzerato)
+    const bool lk = param ("lockOn") > 0.5f;
+    if (lk != lockActive)
+    {
+        lockActive = lk;
+        lock.reset();
+        latency = osLatency + preLat + postLat + (lockActive ? lock.latency() : 0);
+        setLatencySamples (latency);
+    }
     if (key == pitchKey) return;
     pitchKey = key;
     preLat = key == 1 ? pitchLookahead : 0;
     postLat = key == 2 ? pitchLookahead : 0;
-    latency = osLatency + preLat + postLat;
+    latency = osLatency + preLat + postLat + (lockActive ? lock.latency() : 0);
     setLatencySamples (latency);
     dryDelay.reset(); lowDelay.reset(); rawDelay.reset();
     const float d = (float) (osLatency + postLat);
@@ -617,8 +645,20 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
 {
     juce::ScopedNoDenormals noDenormals;
     juce::AudioProcessLoadMeasurer::ScopedTimer loadTimer (loadMeter, buffer.getNumSamples());
-    for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
-        buffer.clear (ch, 0, buffer.getNumSamples());
+    // ingresso/uscita principali; il sidechain (se c'è) serve solo al Layer Lock
+    auto io = getBusBuffer (buffer, false, 0);
+    const float* scPtr[2] = { nullptr, nullptr };
+    int scCh = 0;
+    if (getBusCount (true) > 1)
+        if (auto* scBus = getBus (true, 1); scBus != nullptr && scBus->isEnabled() && scBus->getNumberOfChannels() > 0)
+        {
+            auto sc = getBusBuffer (buffer, true, 1);
+            scCh = juce::jmin (2, sc.getNumChannels());
+            for (int c = 0; c < scCh; ++c) scPtr[c] = sc.getReadPointer (c);
+        }
+    scConnected.store (scCh > 0);
+    for (int ch = getMainBusNumInputChannels(); ch < io.getNumChannels(); ++ch)
+        io.clear (ch, 0, io.getNumSamples());
 
     updateOversampling ((int) param ("os"));
     updatePitchRouting();
@@ -631,29 +671,38 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         }
 
     float pin = 0.0f;
-    for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
-        pin = juce::jmax (pin, buffer.getMagnitude (ch, 0, buffer.getNumSamples()));
-    phaseMeterIn (buffer);
+    for (int ch = 0; ch < juce::jmin (2, io.getNumChannels()); ++ch)
+        pin = juce::jmax (pin, io.getMagnitude (ch, 0, io.getNumSamples()));
+    phaseMeterIn (io);
 
     const int chunk = juce::jmin (maxBlock, 4096);
-    for (int start = 0; start < buffer.getNumSamples(); start += chunk)
+    for (int start = 0; start < io.getNumSamples(); start += chunk)
     {
-        const int len = juce::jmin (chunk, buffer.getNumSamples() - start);
-        processChunk (buffer, start, len);
+        const int len = juce::jmin (chunk, io.getNumSamples() - start);
+        processChunk (io, start, len);
         blockPpq += len / sr * hostBpm / 60.0;
     }
 
     {
         const float w[4] = { param ("imgW1") * 0.01f, param ("imgW2") * 0.01f, param ("imgW3") * 0.01f, param ("imgW4") * 0.01f };
         const float x[3] = { param ("imgX1"), param ("imgX2"), param ("imgX3") };
-        imager.process (buffer, w, x, param ("bypass") < 0.5f);
+        imager.process (io, w, x, param ("bypass") < 0.5f);
+    }
+    // ---- Layer Lock: ultimo stadio (allinea l'uscita di questo layer al sub in sidechain)
+    if (lockActive && io.getNumChannels() > 0)
+    {
+        LayerLock::Settings ls;
+        ls.invert = param ("lockInv") > 0.5f; ls.rotateDeg = param ("lockRot"); ls.delayMs = param ("lockDelay");
+        lock.process (io.getArrayOfWritePointers(), io.getNumChannels(), scCh > 0 ? scPtr : nullptr, scCh, io.getNumSamples(),
+                      osLatency + preLat + postLat, ls, param ("bypass") > 0.5f);
+        if (lock.resultReady.load() && ! lockApplyPending.exchange (true)) lockApplier.triggerAsyncUpdate();
     }
     // rete di sicurezza: niente NaN/Inf e niente oltre +12 dBFS (sotto quella soglia il suono non cambia di un bit)
     if (param ("bypass") < 0.5f)
-        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        for (int ch = 0; ch < io.getNumChannels(); ++ch)
         {
-            auto* d = buffer.getWritePointer (ch);
-            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            auto* d = io.getWritePointer (ch);
+            for (int i = 0; i < io.getNumSamples(); ++i)
             {
                 float v = d[i];
                 if (! std::isfinite (v)) v = 0.0f;
@@ -661,12 +710,35 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
                 d[i] = v;
             }
         }
-    phaseMeterOut (buffer);
+    phaseMeterOut (io);
     float pout = 0.0f;
-    for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
-        pout = juce::jmax (pout, buffer.getMagnitude (ch, 0, buffer.getNumSamples()));
+    for (int ch = 0; ch < juce::jmin (2, io.getNumChannels()); ++ch)
+        pout = juce::jmax (pout, io.getMagnitude (ch, 0, io.getNumSamples()));
     peakIn.store (juce::jmax (pin, peakIn.load() * 0.9f));
     peakOut.store (juce::jmax (pout, peakOut.load() * 0.9f));
+}
+
+void FoldProcessor::requestLearn()
+{
+    // LEARN accende anche il Layer Lock (se era spento)
+    if (auto* r = apvts.getParameter ("lockOn"); r != nullptr && r->getValue() < 0.5f) r->setValueNotifyingHost (1.0f);
+    lock.learnReq.store (param ("lockLearnTime") > 0.5f ? 1 : 2);
+}
+
+void FoldProcessor::applyLearn()
+{
+    lockApplyPending.store (false);
+    if (! lock.resultReady.exchange (false)) return;
+    auto set = [this] (const char* id, float v)
+    {
+        if (auto* r = apvts.getParameter (id))
+        {
+            r->beginChangeGesture(); r->setValueNotifyingHost (r->convertTo0to1 (v)); r->endChangeGesture();
+        }
+    };
+    set ("lockInv", lock.resInvert.load());
+    set ("lockRot", lock.resRotate.load());
+    set ("lockDelay", lock.resDelayMs.load());
 }
 
 static inline float follow (float env, float x, float att, float rel) noexcept
@@ -1229,7 +1301,7 @@ void FoldProcessor::setStateInformation (const void* data, int sizeInBytes)
             auto vt = juce::ValueTree::fromXml (*xml);
             migrateState (vt);
             currentProgram = juce::jlimit (0, juce::jmax (0, getNumPrograms() - 1), (int) vt.getProperty ("program", 0));
-            uiPage = juce::jlimit (0, 4, (int) vt.getProperty ("uiPage", 0));
+            uiPage = juce::jlimit (0, 5, (int) vt.getProperty ("uiPage", 0));
             apvts.replaceState (vt);
             { const juce::ScopedLock sl (irLock); irPath = vt.getProperty ("irPath", "").toString(); }
             setCurve (curve::fromString (vt.getProperty ("curve", curve::toString (curve::flat())).toString()));
