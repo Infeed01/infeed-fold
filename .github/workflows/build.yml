@@ -55,9 +55,9 @@ jobs:
           nuget install Microsoft.Web.WebView2 -OutputDirectory "$env:RUNNER_TEMP\nuget" -NonInteractive
           Get-ChildItem "$env:RUNNER_TEMP\nuget"
 
-      - name: Configura (Visual Studio 2022, x64)
+      - name: Configura (Visual Studio, x64)
         shell: pwsh
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:RUNNER_TEMP/nuget"
+        run: cmake -B build -A x64 "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:RUNNER_TEMP/nuget"
 
       - name: Compila
         run: cmake --build build --config Release --parallel 4
