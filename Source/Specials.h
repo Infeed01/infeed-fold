@@ -88,7 +88,7 @@ namespace rumbleir
     inline const char* const satNames[] = { "Post-verb", "Pre-verb" };
 
     // guadagno di ogni motore (misurato con tests/uidump.cpp: kick a 150 BPM, stesso volume lineare per tutti)
-    inline float typeGain[numTypes] = { 0.00309f, 1.48f, 0.0569f, 2.0f, 0.00617f, 0.0157f, 5.0f };
+    inline float typeGain[numTypes] = { 0.00977f, 1.48f, 0.0569f, 2.0f, 0.01444f, 0.0157f, 5.0f };
     inline float postSatGain = 1.0f, preSatGain = 0.67f;
 
     inline juce::AudioBuffer<float> generate (int type, float size, float character, double sr)
@@ -102,8 +102,8 @@ namespace rumbleir
         else                      { t60 = 0.25f + 1.1f * size; lenS = juce::jmin (3.0f, t60 * 1.15f + 0.05f); dark = 0.55f; }
         const int n = juce::jmax (64, (int) (lenS * sr));
         juce::AudioBuffer<float> b (1, n);
-        auto* d = b.getWritePointer (0);
         b.clear();
+        auto* d = b.getWritePointer (0);   // dopo clear(): così la normalizzazione in fondo viene applicata davvero
 
         // coda diffusa: rumore filtrato con l'inviluppo del tipo
         float lp = 0.0f;
@@ -357,8 +357,13 @@ public:
     void reset() { conv.reset(); lp1.reset(); lp2.reset(); hp.reset(); fdn.reset(); metal.reset(); dropper.reset(); duck = 1.0f; std::fill (pre.begin(), pre.end(), 0.0f); lastType = -1; }
 
     // da chiamare FUORI dal thread audio (carica la IR in background)
-    void loadGenerated (int type, float size, float character) { customGenerated = true; conv.loadImpulseResponse (rumbleir::generate (type, size, character, sr), sr, juce::dsp::Convolution::Stereo::no, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no); }
-    void loadFile (const juce::File& f) { customGenerated = false; conv.loadImpulseResponse (f, juce::dsp::Convolution::Stereo::no, juce::dsp::Convolution::Trim::yes, 0, juce::dsp::Convolution::Normalise::yes); }
+    // il guadagno del tipo è già dentro la IR: il volume non salta mentre la IR nuova si sta ancora caricando
+    void loadGenerated (int type, float size, float character)
+    {
+        auto ir = rumbleir::generate (type, size, character, sr);
+        ir.applyGain (rumbleir::typeGain[juce::jlimit (0, rumbleir::numTypes - 1, type)] / rumbleir::typeGain[rumbleir::Custom]);
+        conv.loadImpulseResponse (std::move (ir), sr, juce::dsp::Convolution::Stereo::no, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no); }
+    void loadFile (const juce::File& f) { conv.loadImpulseResponse (f, juce::dsp::Convolution::Stereo::no, juce::dsp::Convolution::Trim::yes, 0, juce::dsp::Convolution::Normalise::yes); }
     double getSampleRate() const { return sr; }
 
     struct Settings
@@ -410,8 +415,8 @@ public:
             const float drop = 3.0f + 21.0f * s.character, tau = 0.04f + 0.5f * s.size;
             for (int i = 0; i < n; ++i) m[i] = dropper.process (fdn.process (m[i]), hitAge[i] == 0, drop, tau);
         }
-        // Custom IR senza file usa la Room generata: stesso guadagno della Room
-        const float tg = (type == Custom && customGenerated.load() ? typeGain[Room] : typeGain[type]) * (s.satPre ? preSatGain : 1.0f);
+        // tipi a IR: guadagno unico (quello di ogni tipo è già dentro la sua IR)
+        const float tg = (usesIR (type) ? typeGain[Custom] : typeGain[type]) * (s.satPre ? preSatGain : 1.0f);
 
         lp1.setCutoffFrequency (s.tone); lp2.setCutoffFrequency (s.tone);
         const float lvlT = s.level * postSatGain;
@@ -422,6 +427,7 @@ public:
             const float u = (float) i / (float) n, lvl = lvl0 + (lvlT - lvl0) * u, gi = gStart + (gTarget - gStart) * u;
             float x = m[i] * tg;
             if (! s.satPre) x = std::tanh (x * gi);
+            else x = 2.0f * std::tanh (0.5f * x);     // Pre-verb: tetto morbido dopo il riverbero (a basso livello cambia pochissimo)
             x = hp.processSample (0, lp2.processSample (0, lp1.processSample (0, x)));
             const float target = s.drawGain != nullptr ? 1.0f - s.depth * (1.0f - s.drawGain[i]) : 1.0f;
             duck += (target - duck) * 0.05f;
@@ -437,7 +443,7 @@ private:
     juce::AudioBuffer<float> mono;
     std::vector<float> pre; int preW = 0, lastType = -1;
     float duck = 1.0f, gPrev = -1.0f, lvlPrev = -1.0f;
-    std::atomic<bool> customGenerated { true };
+
 };
 
 // ===================== Risonanza in tonalità =====================
@@ -692,11 +698,10 @@ private:
 };
 
 // ===================== Imager stereo a 4 bande =====================
-// Tocca SOLO il lato (S = (L-R)/2): il centro (M, dove stanno kick e sub) non viene mai calcolato né toccato.
-// Si aggiunge una correzione d a sinistra e la si toglie a destra:
-//   d = (w1-1)·S + (w2-w1)·HP(S,f1) + (w3-w2)·HP(S,f2) + (w4-w3)·HP(S,f3)
-// sotto f1 il lato vale w1·S, tra f1 e f2 w2·S, ecc. Tutto al 100% => d = 0 (identico bit per bit);
-// ingresso mono => S = 0 => identico; tutto a 0 => mono esatto.
+// Tocca SOLO il lato (S = (L-R)/2): il centro (M, dove stanno kick e sub) non viene mai filtrato né sfasato.
+// Il lato è diviso in 4 bande Linkwitz-Riley coerenti tra loro (la loro somma è piatta), ognuna con la sua
+// larghezza 0% (mono esatto) .. 300%. Con tutte le bande al 100% è spento (identico); accendendolo o
+// spegnendolo si dissolve in 30 ms.
 class StereoImager
 {
 public:
@@ -704,50 +709,60 @@ public:
     {
         sr = sampleRate;
         juce::dsp::ProcessSpec spec { sr, (juce::uint32) maxBlock, 1 };
-        for (auto& f : hp) { f.prepare (spec); f.setType (juce::dsp::StateVariableTPTFilterType::highpass); f.setResonance (0.70710678f); }
+        for (auto* f : { &x1, &x2, &x3, &ap1, &ap3 }) f->prepare (spec);
+        x1.setType (juce::dsp::LinkwitzRileyFilterType::lowpass); x2.setType (juce::dsp::LinkwitzRileyFilterType::lowpass);
+        x3.setType (juce::dsp::LinkwitzRileyFilterType::lowpass);
+        ap1.setType (juce::dsp::LinkwitzRileyFilterType::allpass); ap3.setType (juce::dsp::LinkwitzRileyFilterType::allpass);
         for (auto& g : wS) g.reset (sr, 0.03);
-        for (auto& x : xS) x.reset (sr, 0.02);
-        reset();
+        for (auto& x : xS) x.reset (sr, 0.05);
+        fade = 0.0f; fadeStep = 1.0f / (float) juce::jmax (1.0, 0.03 * sr);
+        reset(); idle = true;
     }
-    void reset() { for (auto& f : hp) f.reset(); }
+    void reset() { for (auto* f : { &x1, &x2, &x3, &ap1, &ap3 }) f->reset(); }
 
     void process (juce::AudioBuffer<float>& buf, const float* widths, const float* xHz, bool allowed)
     {
         if (buf.getNumChannels() < 2) return;
+        bool active = allowed;
+        if (active) { active = false; for (int b = 0; b < 4; ++b) active = active || std::abs (widths[b] - 1.0f) > 0.004f; }
+        if (! active && fade <= 0.0f) { idle = true; return; }
         const float f1 = juce::jlimit (30.0f, 600.0f, xHz[0]);
         const float f2 = juce::jlimit (f1 * 1.5f, 6000.0f, xHz[1]);
         const float f3 = juce::jlimit (f2 * 1.5f, 18000.0f, xHz[2]);
-        for (int b = 0; b < 4; ++b) wS[(size_t) b].setTargetValue (allowed ? widths[b] : 1.0f);
-        bool moving = false, unity = true;
-        for (int b = 0; b < 4; ++b) { moving = moving || wS[(size_t) b].isSmoothing(); unity = unity && std::abs (wS[(size_t) b].getCurrentValue() - 1.0f) < 1.0e-6f; }
-        if (unity && ! moving)
+        if (idle)
         {
-            // fermo al 100%: niente da fare (i filtri ripartono puliti quando si muove qualcosa: d parte da 0, niente click)
-            if (! idle) { reset(); idle = true; }
+            reset(); idle = false;
             xS[0].setCurrentAndTargetValue (f1); xS[1].setCurrentAndTargetValue (f2); xS[2].setCurrentAndTargetValue (f3);
-            return;
+            for (int b = 0; b < 4; ++b) wS[(size_t) b].setCurrentAndTargetValue (widths[b]);
         }
-        idle = false;
         xS[0].setTargetValue (f1); xS[1].setTargetValue (f2); xS[2].setTargetValue (f3);
+        for (int b = 0; b < 4; ++b) wS[(size_t) b].setTargetValue (widths[b]);
         auto* L = buf.getWritePointer (0); auto* R = buf.getWritePointer (1);
         for (int i = 0; i < buf.getNumSamples(); ++i)
         {
             if ((i & 15) == 0)
             {
                 const int step = i == 0 ? 0 : 16;
-                for (int k = 0; k < 3; ++k) hp[(size_t) k].setCutoffFrequency (xS[(size_t) k].skip (step));
+                const float a = xS[0].skip (step), b = xS[1].skip (step), c = xS[2].skip (step);
+                x1.setCutoffFrequency (a); ap1.setCutoffFrequency (a); x2.setCutoffFrequency (b); x3.setCutoffFrequency (c); ap3.setCutoffFrequency (c);
             }
-            const float sd = 0.5f * (L[i] - R[i]);
-            const float h1 = hp[0].processSample (0, sd), h2 = hp[1].processSample (0, sd), h3 = hp[2].processSample (0, sd);
-            const float w1 = wS[0].getNextValue(), w2 = wS[1].getNextValue(), w3 = wS[2].getNextValue(), w4 = wS[3].getNextValue();
-            const float d = (w1 - 1.0f) * sd + (w2 - w1) * h1 + (w3 - w2) * h2 + (w4 - w3) * h3;
-            L[i] += d; R[i] -= d;
+            fade = juce::jlimit (0.0f, 1.0f, fade + (active ? fadeStep : -fadeStep));
+            const float m = 0.5f * (L[i] + R[i]), sd = 0.5f * (L[i] - R[i]);
+            float lo, hi, b1, b2, b3, b4;
+            x2.processSample (0, sd, lo, hi);
+            lo = ap3.processSample (0, lo); hi = ap1.processSample (0, hi);     // somma delle bande piatta
+            x1.processSample (0, lo, b1, b2);
+            x3.processSample (0, hi, b3, b4);
+            const float s2 = wS[0].getNextValue() * b1 + wS[1].getNextValue() * b2 + wS[2].getNextValue() * b3 + wS[3].getNextValue() * b4;
+            const float so = sd + fade * (s2 - sd);
+            L[i] = m + so; R[i] = m - so;
         }
     }
 private:
     double sr = 44100.0;
-    std::array<juce::dsp::StateVariableTPTFilter<float>, 3> hp;
+    juce::dsp::LinkwitzRileyFilter<float> x1, x2, x3, ap1, ap3;
     std::array<juce::SmoothedValue<float>, 4> wS;
     std::array<juce::SmoothedValue<float>, 3> xS;
+    float fade = 0.0f, fadeStep = 0.001f;
     bool idle = true;
 };

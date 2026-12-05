@@ -240,6 +240,29 @@ int main()
         }
         return 0;
     }
+    if (juce::SystemStats::getEnvironmentVariable ("GAIN", "").isNotEmpty())
+    {
+        // regressione del "+40": Drive 0 con modulazioni di Drive (Tail, LFO) non deve alzare il volume
+        for (int drv : { 0, 3 })
+        {
+            FoldProcessor p; setParam (p, "drive", (float) drv); setParam (p, "tail", 100); setParam (p, "lfoOn", 1); setParam (p, "lfoDepth", 100);
+            setParam (p, "envOn", 1); setParam (p, "envDepth", 100); setParam (p, "curveOn", 1); setParam (p, "curveDepth", 100);
+            const double sr = 48000; const int B = 256; p.prepareToPlay (sr, B);
+            juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer mm; float peak = 0; double ph = 0;
+            for (int s0 = 0; s0 < (int) (sr * 4); s0 += B)
+            {
+                for (int i = 0; i < B; ++i)
+                {
+                    const int k = (s0 + i) % (int) (sr * 0.4); const double t = k / sr; if (k == 0) ph = 0;
+                    ph += 2 * M_PI * (45 + 150 * std::exp (-t * 30)) / sr;
+                    const float v = (float) (0.9 * std::sin (ph) * std::exp (-t * 3)); buf.setSample (0, i, v); buf.setSample (1, i, v);
+                }
+                p.processBlock (buf, mm); peak = std::max (peak, buf.getMagnitude (0, 0, B));
+            }
+            fprintf (stderr, "  gain test drive %d dB + all drive modulation: peak %+.1f dBFS\n", drv, juce::Decibels::gainToDecibels (peak));
+        }
+        return 0;
+    }
     if (juce::SystemStats::getEnvironmentVariable ("MIGRATE", "").isNotEmpty())
     {
         // stato di un progetto vecchio (4.5): Warehouse, duck 1/4, pulse 1/16, bounce 55

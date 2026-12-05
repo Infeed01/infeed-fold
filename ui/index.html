@@ -232,7 +232,7 @@ const FR=128,FC=16,FS=192;
 function knob(parent,id,x,y){const p=PR[id];if(!p)return;const k=document.createElement("div");k.className="knob";k.dataset.pid=id;k.style.left=x+"px";k.style.top=y+"px";
  k.innerHTML=`<div class="small">${LABEL[id]||p.name}</div><canvas width="168" height="168" aria-label="${LABEL[id]||p.name}"></canvas><div class="v"></div>`;parent.appendChild(k);
  const c=k.querySelector("canvas"),vEl=k.querySelector(".v");const o={id,c,vEl,glow:0,lab:k.querySelector(".small")};knobs.push(o);
- k.addEventListener("pointerenter",()=>setKb(id,k));
+ k.addEventListener("pointerenter",()=>setKb(id,k));k.addEventListener("pointerleave",()=>clearKb(k));
  let sy=0,sn=0;
  c.addEventListener("pointerdown",e=>{if(e.button!==0)return;c.setPointerCapture(e.pointerId);sy=e.clientY;sn=PR[id].n;dragId=id;send({t:"begin",id})});
  c.addEventListener("pointermove",e=>{if(!c.hasPointerCapture(e.pointerId))return;const sc=(e.shiftKey?900:220)*scale;setN(id,sn+(sy-e.clientY)/sc);o.glow=1;drawKnob(o)});
@@ -241,7 +241,9 @@ function knob(parent,id,x,y){const p=PR[id];if(!p)return;const k=document.create
  c.addEventListener("dblclick",()=>{gesture(id,()=>setN(id,PR[id].def));drawKnob(o)});
  let wheelT=0;
  c.addEventListener("wheel",e=>{e.preventDefault();if(!wheelT)send({t:"begin",id});clearTimeout(wheelT);wheelT=setTimeout(()=>{send({t:"end",id});wheelT=0},300);
-  setN(id,PR[id].n-e.deltaY/(e.shiftKey?3000:800));o.glow=1;drawKnob(o)},{passive:false});
+  // al massimo il 2% della corsa per scatto (0,5% con Shift): un colpo sul trackpad non fa saltare il knob
+  const dlt=Math.max(-0.02,Math.min(0.02,-e.deltaY/(e.shiftKey?3000:800)))*(e.shiftKey?0.25:1);
+  setN(id,PR[id].n+dlt);o.glow=1;drawKnob(o)},{passive:false});
  vEl.title="Click to type a value";
  vEl.addEventListener("click",()=>{if(vEl.querySelector("input"))return;const inp=document.createElement("input");inp.className="vin";inp.value=PR[id].text;vEl.textContent="";vEl.appendChild(inp);inp.focus();inp.select();
   let done=false;const close=ok=>{if(done)return;done=true;if(ok&&inp.value.trim())send({t:"setText",id,text:inp.value});inp.remove();vEl.textContent=PR[id].text};
@@ -284,13 +286,15 @@ function openDD(anchor,list,cur,pick){
  ddClose=()=>{dd.style.display="none";dd._anchor=null;ddClose=null}}
 // controllo sotto il mouse: le frecce della tastiera lo spostano di un passo
 let kbT=null;
-function setKb(id,el){if(kbT&&kbT.el&&kbT.el!==el)kbT.el.classList.remove("kb");kbT={id,el};if(el)el.classList.add("kb")}
+// le frecce muovono SOLO il controllo che ha il mouse sopra in quel momento (uscendo col mouse si disattivano)
+function setKb(id,el){if(kbT&&kbT.el&&kbT.el!==el)kbT.el.classList.remove("kb");kbT=id?{id,el}:null;if(el)el.classList.add("kb")}
+function clearKb(el){if(kbT&&kbT.el===el){if(el)el.classList.remove("kb");kbT=null}}
 function lcdSel(parent,x,y,w,id,label,list){const d=document.createElement("div");d.className="sel";d.dataset.pid=id;d.style.left=x+"px";d.style.top=y+"px";
  d.innerHTML=(label?`<div class="lcdl" style="top:-13px;left:2px">${label}</div>`:"")+`<div class="lcd" style="min-width:${w}px"><button aria-label="Previous">◀</button><span></span><button aria-label="Next">▶</button></div>`;parent.appendChild(d);
  const sp=d.querySelector("span"),[pv,nx]=d.querySelectorAll("button");list=list||CH(id);
  const upd=()=>{sp.textContent=list[IX(id)]||""};
  pv.onclick=()=>setIdx(id,IX(id)-1);nx.onclick=()=>setIdx(id,IX(id)+1);
- const lcd=d.querySelector(".lcd");lcd.addEventListener("pointerenter",()=>setKb(id,null));
+ const lcd=d.querySelector(".lcd");lcd.addEventListener("pointerenter",()=>setKb(id,lcd));lcd.addEventListener("pointerleave",()=>clearKb(lcd));
  if(list.length>2){sp.classList.add("dd");sp.onclick=()=>openDD(lcd,list,IX(id),i=>setIdx(id,i))}
  ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return d}
 function mbtn(parent,x,y,text,fn){const b=document.createElement("button");b.className="mbtn";b.textContent=text;Object.assign(b.style,{left:x+"px",top:y+"px"});b.onclick=()=>fn(b);parent.appendChild(b);return b}
@@ -349,7 +353,7 @@ function build(d){
  {const br=bar(PP,RB);inBar(lcdSel(br,0,0,62,"pitchMode","",["REPITCH","FREQ SH"])).title="Repitch: replays the punch faster/slower (adds a small compensated latency). Freq shift: metallic, no latency.";pill(br,"pitchOn","On")}
  {const br=bar(PP,{right:"18px",top:"96px"});pill(br,"pitchPos","Post").title="Off = before the distortion, On = after"}
  kRow(OUT,["sub","subGain","highGain","tone","mix","out"],44,0,590);
- imgCanvas=screen(OUT,604,46,244,120);imgCanvas.dataset.help="Stereo width per band. Drag a column up/down: bottom = mono, line = untouched (100%), top = twice as wide. Drag the dividers to move the splits. Double-click resets. Keep the lows mono for the club.";
+ imgCanvas=screen(OUT,604,46,244,120);imgCanvas.dataset.help="Stereo width per band. Drag a column up/down: bottom = mono, line = untouched (100%), top = three times as wide. Drag the dividers to move the splits. Double-click resets. Keep the lows mono for the club.";
  imgSetup(imgCanvas);
  {const br=bar(OUT,RB);
   inBar(lcdSel(br,0,0,96,"os","",["OS 1X","OS 2X","OS 4X","OS 8X"])).title="Oversampling";
@@ -438,6 +442,7 @@ function build(d){
  document.getElementById("pbClose").onclick=closeBrowser;
  const pbS=document.getElementById("pbSearch");pbS.addEventListener("input",renderBrowser);pbS.addEventListener("keydown",e=>{e.stopPropagation();if(e.key==="Escape")closeBrowser()});
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&pbOpen)closeBrowser()});
+ window.addEventListener("blur",()=>{if(kbT)clearKb(kbT.el)});document.documentElement.addEventListener("pointerleave",()=>{if(kbT)clearKb(kbT.el)});
  // Cmd+Z / Cmd+Shift+Z (Ctrl su Windows), frecce = un passo sul controllo sotto il mouse
  document.addEventListener("keydown",e=>{
   const tg=e.target;if(tg&&(tg.tagName==="INPUT"||tg.tagName==="TEXTAREA"))return;
@@ -825,7 +830,7 @@ function imgSetup(c){let mode=null,id=null;
  const pos=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)/r.width*244,(e.clientY-r.top)/r.height*120]};
  const hit=(x)=>{for(let k=0;k<3;k++)if(Math.abs(fx2x(V(IMGX[k]),244)-x)<6)return{div:k};let b=0;for(let k=0;k<3;k++)if(x>fx2x(V(IMGX[k]),244))b=k+1;return{band:b}};
  const apply=e=>{const[x,y]=pos(e);if(mode==="div"){const f=Math.max(40,Math.min(16000,x2fx(x,244))),sk=Math.log(.5)/Math.log((800-40)/(16000-40)),n=Math.pow((f-40)/(16000-40),sk);PR[id].n=n;PR[id].v=f;send({t:"set",id,n})}
-  else{const v=Math.max(0,Math.min(200,(1-(y-14)/(120-26))*200));const n=v/200;PR[id].n=n;send({t:"set",id,n})}};
+  else{const v=Math.max(0,Math.min(300,(1-(y-14)/(120-26))*300));const n=v/300;PR[id].n=n;send({t:"set",id,n})}};
  c.addEventListener("pointerdown",e=>{if(e.button!==0)return;const[x]=pos(e);const h=hit(x);mode=h.div!==undefined?"div":"band";id=mode==="div"?IMGX[h.div]:IMGW[h.band];
   c.setPointerCapture(e.pointerId);dragId=id;send({t:"begin",id});if(mode==="band")apply(e)});
  c.addEventListener("pointermove",e=>{const[x]=pos(e);const h=hit(x);c.style.cursor=h.div!==undefined?"ew-resize":"ns-resize";imgHover=h.band!==undefined?h.band:-1;if(dragId===id&&mode)apply(e)});
@@ -834,9 +839,9 @@ function imgSetup(c){let mode=null,id=null;
  c.addEventListener("dblclick",e=>{const[x]=pos(e);const h=hit(x);const pid=h.div!==undefined?IMGX[h.div]:IMGW[h.band];const p=PR[pid];send({t:"begin",id:pid});send({t:"set",id:pid,n:p.def});send({t:"end",id:pid})});
  c.addEventListener("pointerenter",()=>setKb(null,null))}
 function drawImager(){if(!imgCanvas)return;const g=imgCanvas.getContext("2d"),W=244,H=120;g.setTransform(2,0,0,2,0,0);g.clearRect(0,0,W,H);
- g.fillStyle="#0c0505";g.fillRect(0,0,W,H);const top=14,bot=H-12,y100=top+(bot-top)/2;
+ g.fillStyle="#0c0505";g.fillRect(0,0,W,H);const top=14,bot=H-12,y100=bot-(bot-top)/3;
  const xs=[0,...IMGX.map(k=>fx2x(V(k),W)),W];
- for(let b=0;b<4;b++){const x0=xs[b],x1=xs[b+1],w=V(IMGW[b]),y=bot-(bot-top)*w/200;
+ for(let b=0;b<4;b++){const x0=xs[b],x1=xs[b+1],w=V(IMGW[b]),y=bot-(bot-top)*w/300;
   const grd=g.createLinearGradient(0,y,0,bot);grd.addColorStop(0,b===imgHover?"rgba(255,110,70,.75)":"rgba(255,70,40,.55)");grd.addColorStop(1,"rgba(120,20,10,.25)");
   g.fillStyle=grd;g.fillRect(x0+2,y,x1-x0-4,bot-y);g.fillStyle="#ff8a6a";g.shadowColor="#ff4a2a";g.shadowBlur=8;g.fillRect(x0+2,y-1.5,x1-x0-4,3);g.shadowBlur=0;
   g.fillStyle=w<0.5?"#3dff6a":"#f2d6cc";g.font="10px 'Share Tech Mono'";g.textAlign="center";

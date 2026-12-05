@@ -123,7 +123,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
         // imager stereo a 4 bande (larghezza del lato per banda, 100% = invariato)
         const char* wn[4] = { "Width Low", "Width Low-Mid", "Width High-Mid", "Width High" };
         for (int b = 0; b < 4; ++b)
-            p.push_back (std::make_unique<F> (ParameterID { "imgW" + juce::String (b + 1), 13 }, wn[b], NormalisableRange<float> (0.0f, 200.0f, 0.1f), 100.0f, pct));
+            p.push_back (std::make_unique<F> (ParameterID { "imgW" + juce::String (b + 1), 13 }, wn[b], NormalisableRange<float> (0.0f, 300.0f, 0.1f), 100.0f, pct));
         const float xd[3] = { 150.0f, 800.0f, 5000.0f }; const char* xn[3] = { "Width Split 1", "Width Split 2", "Width Split 3" };
         for (int b = 0; b < 3; ++b)
         {
@@ -648,6 +648,19 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         const float x[3] = { param ("imgX1"), param ("imgX2"), param ("imgX3") };
         imager.process (buffer, w, x, param ("bypass") < 0.5f);
     }
+    // rete di sicurezza: niente NaN/Inf e niente oltre +12 dBFS (sotto quella soglia il suono non cambia di un bit)
+    if (param ("bypass") < 0.5f)
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        {
+            auto* d = buffer.getWritePointer (ch);
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                float v = d[i];
+                if (! std::isfinite (v)) v = 0.0f;
+                if (v > 4.0f) v = 4.0f; else if (v < -4.0f) v = -4.0f;
+                d[i] = v;
+            }
+        }
     phaseMeterOut (buffer);
     float pout = 0.0f;
     for (int ch = 0; ch < juce::jmin (2, buffer.getNumChannels()); ++ch)
@@ -936,13 +949,14 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     for (int i = 0; i < wn; ++i)
     {
         const size_t bi = (size_t) (i / factor);
-        // la distorsione entra gradualmente nei primi 3 dB di Drive: a 0 dB lo stadio è pulito
-        const float kA = sDriveA.getNextValue(), amtA = juce::jlimit (0.0f, 1.0f, (kA - 1.0f) * 2.4245f);
-        const float gA = kA * driveMod[bi];
+        // la distorsione entra gradualmente nei primi 3 dB di guadagno TOTALE (knob + Tail + modulazioni):
+        // prima si guardava solo il knob, così con Drive 0 le modulazioni alzavano il volume senza saturare (+40 dB)
+        const float kA = sDriveA.getNextValue();
+        const float gA = kA * driveMod[bi], amtA = juce::jlimit (0.0f, 1.0f, (gA - 1.0f) * 2.4245f);
         const float b = juce::jlimit (-1.0f, 1.0f, sBias.getNextValue() + biasMod[bi]);
         const float cA = juce::jlimit (0.0f, 1.0f, sCharA.getNextValue() + charMod[bi]);
-        const float kB = sDriveB.getNextValue(), amtB = juce::jlimit (0.0f, 1.0f, (kB - 1.0f) * 2.4245f);
-        const float gB = kB * preGainB[bi];
+        const float kB = sDriveB.getNextValue();
+        const float gB = kB * preGainB[bi], amtB = juce::jlimit (0.0f, 1.0f, (gB - 1.0f) * 2.4245f);
         const float cB = juce::jlimit (0.0f, 1.0f, sCharB.getNextValue() + modBuf[mod::CharB][bi]);
         for (int ch = 0; ch < nch; ++ch)
         {
