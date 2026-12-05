@@ -897,8 +897,8 @@ function drawSparks(){fg.setTransform(2,0,0,2,0,0);fg.clearRect(0,0,1472,680);if
  sparks=sparks.filter(s=>s.l>0&&s.y<700);fg.globalCompositeOperation="source-over"}
 
 // ================= artwork per sezione =================
-const ART=[1,2,5,3,4].map(k=>Object.assign(new Image(),{src:`art${k}_panel.webp`}));
-const ARTNAMES=["DISTORTION","RUMBLE GENERATOR","RESONANCE","CURVE","MODULATION","LAYER LOCK"];ART.push(ART[0]);
+const ART=[1,2,5,3,4,6].map(k=>Object.assign(new Image(),{src:`art${k}_panel.webp`}));
+const ARTNAMES=["DISTORTION","RUMBLE GENERATOR","RESONANCE","CURVE","MODULATION","LAYER LOCK"];
 let artFade=1;
 const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
 function drawArt(t){const cv=document.getElementById("artpc"),img=ART[curPage],W=440,H=1048,hit=ON("bypass")?0:hitE,dark=.12;const g=cv.getContext("2d");g.clearRect(0,0,W,H);if(!img.complete||!img.naturalWidth)return;
