@@ -155,6 +155,8 @@ private:
     std::vector<float> resoLow;
     std::vector<float> charMod, biasMod, preGainB;
     std::array<std::vector<float>, mod::NumDest> modBuf;
+    float rumbleLvlModZ = 0.0f;
+    std::array<float, mod::NumDest> modZ {};   // destinazioni Rumble / Resonance: modulazione smussata (~5 ms), niente click   // Rumble Level modulato, smussato (~1 ms): niente click con LFO Square / S&H
     mod::Envelope env; mod::Lfo lfo;
     juce::AudioBuffer<float> rawBuf;
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> rawDelay { 8192 };

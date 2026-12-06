@@ -78,6 +78,11 @@ body{font:13px/1.3 Oswald,system-ui,sans-serif;color:var(--ink)}
 .knob canvas{width:84px;height:84px;cursor:ns-resize;display:block;margin:2px auto 0}
 .knob .v{font:13px "Share Tech Mono";color:#ffb39f;text-shadow:0 0 6px rgba(255,60,30,.6);margin-top:1px;white-space:nowrap}
 .sel{position:absolute;display:flex;align-items:center;gap:10px}
+.hsl{position:absolute;touch-action:none}
+.hsl canvas{display:block;width:100%;height:32px;cursor:ew-resize}
+.hsl.kb canvas{outline:1px solid rgba(255,138,106,.5);border-radius:5px}
+.tgth{position:absolute;left:22px;right:22px;top:342px;display:flex;align-items:center;gap:10px;font:600 11px Oswald;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+.tgth i{flex:1;height:1px;background:linear-gradient(90deg,rgba(255,90,58,.45),rgba(255,90,58,0))}
 .sel .lcd{min-width:150px;font-size:14px;padding:5px 10px}
 .lcd span.dd{cursor:pointer}
 .lcd span.dd:hover{color:#fff}
@@ -223,7 +228,7 @@ const LABEL={drive:"Drive",charA:"Character",bias:"Bias",driveB:"Drive",charB:"C
  rumbleLevel:"Level",rumbleSize:"Size",rumblePre:"Pre-delay",rumbleDrive:"Drive",rumbleTone:"Tone",rumbleDuck:"Depth",
  rumbleChar:"Character",rumblePitch:"Pitch",
  resoAmount:"Amount",resoDecay:"Decay",resoDamp:"Damp",resoInharm:"Inharmonic",resoStrike:"Strike",resoClean:"Clean",curveDepth:"Depth",curveLen:"Length",envAtt:"Attack",envHold:"Hold",envDec:"Decay",envSus:"Sustain",
- envDepth:"Depth",lfoRate:"Rate",lfoPhase:"Phase",lfoDepth:"Depth",lockRot:"Rotate",lockDelay:"Delay"};
+ envDepth:"Depth 1",envDepth2:"Depth 2",envDepth3:"Depth 3",lfoRate:"Rate",lfoPhase:"Phase",lfoDepth:"Depth 1",lfoDepth2:"Depth 2",lfoDepth3:"Depth 3",lockRot:"Rotate",lockDelay:"Delay"};
 const BI=new Set(["lockRot","lockDelay","bias","transient","tail","focusGain","out","curveDepth","envDepth","lfoDepth","pitchSemi"]);
 const pages=[],knobs=[];let curPage=0;
 function plate(x,y,w,h,title,pg){const d=document.createElement("div");d.className="plate";Object.assign(d.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px"});
@@ -298,6 +303,32 @@ function lcdSel(parent,x,y,w,id,label,list){const d=document.createElement("div"
  const lcd=d.querySelector(".lcd");lcd.addEventListener("pointerenter",()=>setKb(id,lcd));lcd.addEventListener("pointerleave",()=>clearKb(lcd));
  if(list.length>2){sp.classList.add("dd");sp.onclick=()=>openDD(lcd,list,IX(id),i=>setIdx(id,i))}
  ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return d}
+// cursore orizzontale bipolare (profondità dei target di modulazione): trascina, doppio click = default, rotella
+function hsl(parent,id,destId,offIs0,x,y,w){const p=PR[id];if(!p)return;const d=document.createElement("div");d.className="hsl";d.dataset.pid=id;Object.assign(d.style,{left:x+"px",top:y+"px",width:w+"px"});
+ d.innerHTML=`<div class="lcdl" style="top:-13px;left:2px">${LABEL[id]||"Depth"}</div><canvas width="${w*2}" height="64"></canvas>`;parent.appendChild(d);
+ const c=d.querySelector("canvas"),o={glow:0};
+ const off=()=>offIs0&&IX(destId)===0;
+ const draw=()=>{const g=c.getContext("2d"),W=c.width,H=c.height,P=PR[id],n=P.n,dim=off();g.clearRect(0,0,W,H);
+  g.fillStyle="#120605";g.beginPath();g.roundRect(1,1,W-2,H-2,10);g.fill();g.strokeStyle="#000";g.lineWidth=2;g.stroke();
+  const x0=W/2,x1=8+(W-16)*n;g.save();
+  if(!dim){g.shadowColor="rgba(255,50,25,.9)";g.shadowBlur=8+o.glow*12;const gr=g.createLinearGradient(0,0,0,H);gr.addColorStop(0,"#ff6a3a");gr.addColorStop(1,"#b8200e");g.fillStyle=gr}
+  else g.fillStyle="#3a1712";
+  g.fillRect(Math.min(x0,x1),10,Math.abs(x1-x0),H-20);g.restore();
+  g.fillStyle="rgba(255,120,90,.35)";g.fillRect(x0-1,6,2,H-12);
+  if(!dim){g.fillStyle="#ffe0d6";g.fillRect(x1-1.5,4,3,H-8)}
+  g.font="26px 'Share Tech Mono'";g.textAlign="center";g.textBaseline="middle";g.fillStyle=dim?"#5a3a32":"#ffb39f";g.shadowColor="rgba(0,0,0,.9)";g.shadowBlur=6;
+  g.fillText(dim?"OFF":P.text,W/2,H/2+1);g.shadowBlur=0};
+ let sx=0,sn=0;
+ c.addEventListener("pointerdown",e=>{if(e.button!==0)return;c.setPointerCapture(e.pointerId);sx=e.clientX;sn=PR[id].n;dragId=id;send({t:"begin",id})});
+ c.addEventListener("pointermove",e=>{if(!c.hasPointerCapture(e.pointerId))return;const sc=(e.shiftKey?4:1)*w*scale;setN(id,sn+(e.clientX-sx)/sc);o.glow=1;draw()});
+ const end=()=>{if(dragId===id){dragId=null;send({t:"end",id})}};c.addEventListener("pointerup",end);c.addEventListener("pointercancel",end);
+ c.addEventListener("dblclick",()=>{gesture(id,()=>setN(id,PR[id].def));draw()});
+ let wheelT=0;c.addEventListener("wheel",e=>{e.preventDefault();if(!wheelT)send({t:"begin",id});clearTimeout(wheelT);wheelT=setTimeout(()=>{send({t:"end",id});wheelT=0},300);
+  const dlt=Math.max(-0.02,Math.min(0.02,-e.deltaY/(e.shiftKey?3000:800)))*(e.shiftKey?0.25:1);setN(id,PR[id].n+dlt);draw()},{passive:false});
+ c.addEventListener("pointerenter",()=>setKb(id,d));c.addEventListener("pointerleave",()=>clearKb(d));
+ ups.push(ch=>{if(ch===id||ch===destId||ch==="*")draw()});
+ const fade=()=>{if(o.glow>0.01){o.glow*=.9;draw();requestAnimationFrame(fade)}};c.addEventListener("pointerup",()=>requestAnimationFrame(fade));
+ draw();return d}
 function mbtn(parent,x,y,text,fn){const b=document.createElement("button");b.className="mbtn";b.textContent=text;Object.assign(b.style,{left:x+"px",top:y+"px"});b.onclick=()=>fn(b);parent.appendChild(b);return b}
 function tbtn(parent,x,y,text,id){const b=mbtn(parent,x,y,text,()=>setBool(id,!ON(id)));const upd=()=>b.classList.toggle("on",ON(id));ups.push(ch=>{if(ch===id||ch==="*")upd()});upd();return b}
 function screen(parent,x,y,w,h){const c=document.createElement("canvas");c.className="scr";c.width=w*2;c.height=h*2;Object.assign(c.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px"});parent.appendChild(c);return c}
@@ -412,13 +443,19 @@ function build(d){
  curveScr=screen(CV,26,128,706,424);setupCurveEditor();
  {const cx=Math.round((732+866)/2-48);knob(CV,"curveDepth",cx,128+106-62);knob(CV,"curveLen",cx,128+318-62)}
  // --- MODULATION (i due pannelli hanno la stessa struttura)
+ // ogni modulatore muove fino a 3 destinazioni insieme (Target 1 come prima, 2 e 3 partono da Off)
  const EN=plate(336,86,428,572,"Envelope",4),LF=plate(774,86,428,572,"LFO",4);
- for(const [pl,on,dest] of [[EN,"envOn","envDest"],[LF,"lfoOn","lfoDest"]]){const br=bar(pl,RBL);inBar(lcdSel(br,0,0,110,dest,"Target"));pill(br,on,"On")}
- envScr=screen(EN,22,84,384,190);lfoScr=screen(LF,22,84,384,190);
- kRow(EN,["envAtt","envHold","envDec"],300,0,428);kRow(EN,["envSus","envDepth"],436,428/6,428*5/6);
- kRow(LF,["lfoRate","lfoPhase","lfoDepth"],300,0,428);
- {const br=bar(LF,{left:"0",right:"0",top:"478px",justifyContent:"center"});
-  inBar(lcdSel(br,0,0,110,"lfoShape","Shape"));inBar(lcdSel(br,0,0,96,"lfoSync","Sync"));inBar(tbtn(br,0,0,"Retrig on hit","lfoRetrig"))}
+ {const br=bar(EN,RB);pill(br,"envOn","On")}
+ {const br=bar(LF,RB);pill(br,"lfoRetrig","Retrig");pill(br,"lfoOn","On")}
+ envScr=screen(EN,22,56,384,150);lfoScr=screen(LF,22,56,384,150);
+ kRow(EN,["envAtt","envHold","envDec","envSus"],218,0,428);
+ kRow(LF,["lfoRate","lfoPhase"],218,0,250);
+ lcdSel(LF,262,244,112,"lfoShape","Shape");lcdSel(LF,262,300,112,"lfoSync","Sync");
+ for(const [pl,src] of [[EN,"env"],[LF,"lfo"]]){
+  const h=document.createElement("div");h.className="tgth";h.innerHTML="<span>Targets</span><i></i>";pl.appendChild(h);
+  for(let k=1;k<=3;k++){const y=372+(k-1)*58,sfx=k>1?k:"";
+   const ts=lcdSel(pl,22,y,150,src+"Dest"+sfx,"Target "+k),tl=ts.querySelector(".lcd");tl.style.width="186px";tl.style.minWidth="0";tl.style.boxSizing="border-box";
+   ts.querySelector("span").style.whiteSpace="nowrap";hsl(pl,src+"Depth"+sfx,src+"Dest"+sfx,k>1,226,y-2,180)}}
  // --- LAYER LOCK: allinea questo layer al sub che arriva in sidechain
  const LKP=plate(336,86,866,572,"Layer lock",5);
  {const br=bar(LKP,RB);pill(br,"lockLearnTime","Learn delay").title="On: LEARN can also move the layer in time (up to 5 ms). Off: only polarity and phase rotation, the transient stays where it is.";pill(br,"lockInv","Invert");pill(br,"lockOn","On")}
@@ -655,13 +692,15 @@ function drawKeys(){const g=keysScr.getContext("2d"),W=keysScr.width,H=keysScr.h
   g.fillRect(x,top,ww*.6,kh*.6);g.shadowBlur=0;if(lit(nn)){g.fillStyle="#fff";g.font="600 18px Oswald";g.textAlign="center";g.fillText(NOTES[nn%12],x+ww*.3,top+kh*.6-14)}});
  g.fillStyle="rgba(255,255,255,.05)";g.fillRect(0,0,W,top+20)}
 const envV=t=>{const a=V("envAtt")/1000,h=V("envHold")/1000,d=V("envDec")/1000,su=V("envSus")/100;if(t<a)return t/Math.max(a,1e-4);if(t<a+h)return 1;return su+(1-su)*Math.pow(.001,Math.min(1,(t-a-h)/Math.max(d,1e-3)))};
-function drawEnv(tk){const g=envScr.getContext("2d"),W=768,H=380,on=ON("envOn");g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);gridLines(g,W,H,8,4);
+function tgtText(src){const t=[];for(const k of ["","2","3"]){const dv=IX(src+"Dest"+k),dp=V(src+"Depth"+k);if(k&&dv===0)continue;if(Math.abs(dp)<0.05)continue;t.push((CH(src+"Dest"+k)[dv]||"").toUpperCase())}
+ return t.length?t.join(" + "):"NO TARGET"}
+function drawEnv(tk){const g=envScr.getContext("2d"),W=envScr.width,H=envScr.height,on=ON("envOn");g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);gridLines(g,W,H,8,4);
  const tot=Math.max(.3,(V("envAtt")+V("envHold")+V("envDec"))/1000*1.25),path=new Path2D();
  for(let i=0;i<=W;i+=2){const y=H-20-envV(i/W*tot)*(H-50);i?path.lineTo(i,y):path.moveTo(i,y)}
  const f=new Path2D(path);f.lineTo(W,H);f.lineTo(0,H);f.closePath();g.fillStyle=on?"rgba(255,60,30,.18)":"rgba(120,100,90,.12)";g.fill(f);
  glowLine(g,on?"#ff4a2a":"#6a5a55",4,on?16:0);g.stroke(path);g.shadowBlur=0;
  if(on&&tk<tot){const x=tk/tot*W,y=H-20-envV(tk)*(H-50);glowLine(g,"#7fd3ff",2,10);g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke();g.fillStyle="#7fd3ff";g.beginPath();g.arc(x,y,9,0,7);g.fill();g.shadowBlur=0}
- g.font="20px 'Share Tech Mono'";g.fillStyle="#7a3a30";g.textAlign="right";g.fillText(Math.round(tot*1000)+" ms  →  "+(CH("envDest")[IX("envDest")]||""),W-14,30);scanlines(g,W,H)}
+ g.font="20px 'Share Tech Mono'";g.fillStyle="#7a3a30";g.textAlign="right";g.fillText(Math.round(tot*1000)+" ms  →  "+tgtText("env"),W-14,30);scanlines(g,W,H)}
 function lfoShape(sh,p){p-=Math.floor(p);switch(sh){case 0:return Math.sin(p*2*Math.PI);case 1:return p<.5?4*p-1:3-4*p;case 2:return 2*p-1;case 3:return 1-2*p;case 4:return p<.5?1:-1;default:{const k=Math.floor(p*8);return Math.sin(k*91.7)*0.9}}}
 const LFOB=[0,4,2,1,.5,.25,.125,1/3,1/6,8,16];
 function drawLfo(){const g=lfoScr.getContext("2d"),W=lfoScr.width,H=lfoScr.height,on=ON("lfoOn"),sh=IX("lfoShape"),sy=IX("lfoSync");g.shadowBlur=0;g.fillStyle="#080404";g.fillRect(0,0,W,H);gridLines(g,W,H,8,4);
@@ -669,7 +708,7 @@ function drawLfo(){const g=lfoScr.getContext("2d"),W=lfoScr.width,H=lfoScr.heigh
  glowLine(g,on?"#ff4a2a":"#6a5a55",4,on?16:0);g.stroke(path);g.shadowBlur=0;
  const hz=sy===0?V("lfoRate"):bpm/60/LFOB[sy];const ph=(lfoPh+hz*(performance.now()/1000-tickT))%1;
  if(on){const x=ph/2*W,y=H/2-lfoShape(sh,ph)*(H*.4);g.fillStyle="#7fd3ff";g.shadowColor="#7fd3ff";g.shadowBlur=12;g.beginPath();g.arc(x,y,9,0,7);g.fill();g.shadowBlur=0}
- g.font="20px 'Share Tech Mono'";g.fillStyle="#7a3a30";g.textAlign="right";g.fillText((sy===0?V("lfoRate").toFixed(2)+" HZ":CH("lfoSync")[sy])+"  →  "+(CH("lfoDest")[IX("lfoDest")]||""),W-14,30);scanlines(g,W,H)}
+ g.font="20px 'Share Tech Mono'";g.fillStyle="#7a3a30";g.textAlign="right";g.fillText((sy===0?V("lfoRate").toFixed(2)+" HZ":CH("lfoSync")[sy])+"  →  "+tgtText("lfo"),W-14,30);scanlines(g,W,H)}
 
 // ================= rumore del metallo =================
 {const c=document.getElementById("noise");c.width=736;c.height=340;const g=c.getContext("2d"),im=g.createImageData(736,340);
@@ -806,15 +845,23 @@ const HELP={
  curveDest:"Which parameter the curve moves.",
  curveDepth:"How much the curve moves its target (negative = opposite direction).",
  envOn:"Turns the envelope on: it follows each kick (attack, hold, decay, sustain).",
- envDest:"Which parameter the envelope moves.",
- envDepth:"How much the envelope moves its target (negative = opposite direction).",
+ envDest:"First parameter the envelope moves. Also Rumble and Resonance.",
+ envDepth:"How much the envelope moves target 1 (negative = opposite direction).",
+ envDest2:"Second parameter the envelope moves at the same time (Off = unused).",
+ envDepth2:"How much the envelope moves target 2 (negative = opposite direction).",
+ envDest3:"Third parameter the envelope moves at the same time (Off = unused).",
+ envDepth3:"How much the envelope moves target 3 (negative = opposite direction).",
  envAtt:"How fast the envelope rises after the kick.",
  envHold:"How long it stays at the top.",
  envDec:"How fast it falls to the sustain level.",
  envSus:"Level it stays at until the next kick.",
  lfoOn:"Turns the LFO on: a repeating movement.",
- lfoDest:"Which parameter the LFO moves.",
- lfoDepth:"How much the LFO moves its target.",
+ lfoDest:"First parameter the LFO moves. Also Rumble and Resonance.",
+ lfoDepth:"How much the LFO moves target 1 (negative = opposite direction).",
+ lfoDest2:"Second parameter the LFO moves at the same time (Off = unused).",
+ lfoDepth2:"How much the LFO moves target 2 (negative = opposite direction).",
+ lfoDest3:"Third parameter the LFO moves at the same time (Off = unused).",
+ lfoDepth3:"How much the LFO moves target 3 (negative = opposite direction).",
  lfoShape:"Shape of the movement.",
  lfoSync:"Speed synced to the tempo, or free in Hz.",
  lfoRate:"Speed in Hz (when Sync is on Hz).",

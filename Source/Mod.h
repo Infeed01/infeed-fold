@@ -5,8 +5,15 @@
 // Modulatori di INFEED FOLD: Envelope (parte a ogni colpo) e LFO.
 namespace mod
 {
-    enum Dest { DriveA = 0, CharA, Bias, DriveB, CharB, Tone, Mix, Pitch, NumDest };
-    inline const char* const destNames[] = { "Drive A", "Character A", "Bias", "Drive B", "Character B", "Tone", "Mix", "Pitch" };
+    // le nuove destinazioni vanno sempre in fondo: i progetti salvano l'indice
+    enum Dest { DriveA = 0, CharA, Bias, DriveB, CharB, Tone, Mix, Pitch,
+                RumbleLevel, RumbleDrive, RumbleTone, RumbleDepth,
+                ResoAmount, ResoDecay, ResoDamp, NumDest };
+    inline const char* const destNames[] = { "Drive A", "Character A", "Bias", "Drive B", "Character B", "Tone", "Mix", "Pitch",
+                                             "Rumble Level", "Rumble Drive", "Rumble Tone", "Rumble Depth",
+                                             "Reso Amount", "Reso Decay", "Reso Damp" };
+    constexpr int numCurveDests = 8;   // la curva "Drive sul colpo" resta sulle destinazioni della distorsione
+    constexpr int numSlots = 3;        // Envelope e LFO muovono fino a 3 destinazioni insieme
 
     // Envelope AHDS: a ogni colpo sale (Attack), resta (Hold), scende (Decay) fino al Sustain e resta lì fino al colpo dopo.
     struct Envelope

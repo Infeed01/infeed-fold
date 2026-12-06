@@ -172,6 +172,18 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "lfoPhase", 6 }, "LFO Phase", NormalisableRange<float> (0.0f, 360.0f, 1.0f), 0.0f,
         A().withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + juce::String::fromUTF8 ("\u00b0"); })));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "lfoRetrig", 6 }, "LFO Retrig", false));
+    // Target 2 e 3 di Envelope e LFO (Off = spento)
+    {
+        StringArray d2 { "Off" }; d2.addArray (dests);
+        for (auto* src : { "env", "lfo" })
+            for (int k = 2; k <= mod::numSlots; ++k)
+            {
+                const String S (src), nm (S == "env" ? "Env" : "LFO");
+                p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { S + "Dest" + String (k), 15 }, nm + " Target " + String (k), d2, 0));
+                p.push_back (std::make_unique<F> (ParameterID { S + "Depth" + String (k), 15 }, nm + " Depth " + String (k),
+                                                  NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 50.0f, bip));
+            }
+    }
 
     // --- Drive sul colpo (curva stile LFO)
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "curveOn", 3 }, "Curve On", false));
@@ -180,8 +192,8 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "curveSync", 5 }, "Curve Sync",
         StringArray { "Free (ms)", "1/16", "1/8", "1/4", "1/2", "1 Bar" }, 0));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "curveDest", 5 }, "Curve Target",
-        dests, 0));
+    { StringArray cd; for (int i = 0; i < mod::numCurveDests; ++i) cd.add (mod::destNames[i]);
+      p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "curveDest", 5 }, "Curve Target", cd, 0)); }
     p.push_back (std::make_unique<F> (ParameterID { "curveDepth", 5 }, "Curve Depth", NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 100.0f, bip));
 
     // --- Layer Lock: allinea questo layer al sub che arriva in sidechain
@@ -822,9 +834,32 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     const float depth = param ("curveDepth") * 0.01f;
     const auto& lut = curveLut[(size_t) lutIndex.load()];
     for (auto& m : modBuf) std::fill (m.begin(), m.begin() + len, 0.0f);
+    bool destUsed[mod::NumDest] = {};
     const bool envOn = param ("envOn") > 0.5f, lfoOn = param ("lfoOn") > 0.5f;
-    const int envDest = (int) param ("envDest"), lfoDest = (int) param ("lfoDest");
-    const float envDepth = param ("envDepth") * 0.01f, lfoDepth = param ("lfoDepth") * 0.01f;
+    // fino a 3 destinazioni per modulatore (slot 1 = envDest/lfoDest come prima; 2 e 3: 0 = Off)
+    int envD[mod::numSlots], lfoD[mod::numSlots]; float envA[mod::numSlots], lfoA[mod::numSlots];
+    int nEnv = 0, nLfo = 0;
+    auto addSlot = [] (int d, float a, int* D, float* Am, int& n) { if (d >= 0 && d < mod::NumDest && a != 0.0f) { D[n] = d; Am[n] = a; ++n; } };
+    addSlot ((int) param ("envDest"), param ("envDepth") * 0.01f, envD, envA, nEnv);
+    addSlot ((int) param ("lfoDest"), param ("lfoDepth") * 0.01f, lfoD, lfoA, nLfo);
+    static const char* const slotIds[2][4] = { { "envDest2", "envDepth2", "envDest3", "envDepth3" }, { "lfoDest2", "lfoDepth2", "lfoDest3", "lfoDepth3" } };
+    for (int k = 0; k < mod::numSlots - 1; ++k)
+    {
+        addSlot ((int) param (slotIds[0][2 * k]) - 1, param (slotIds[0][2 * k + 1]) * 0.01f, envD, envA, nEnv);
+        addSlot ((int) param (slotIds[1][2 * k]) - 1, param (slotIds[1][2 * k + 1]) * 0.01f, lfoD, lfoA, nLfo);
+    }
+    if (envOn) for (int k = 0; k < nEnv; ++k) destUsed[envD[k]] = true;
+    if (lfoOn) for (int k = 0; k < nLfo; ++k) destUsed[lfoD[k]] = true;
+    auto modActive = [&destUsed] (int d) { return destUsed[d]; };
+    // Rumble / Resonance: la modulazione si smussa (una Square o un S&H non fanno click), la coda si chiude a zero se si spegne
+    auto smoothDest = [this, len] (int d)
+    {
+        const float a = 1.0f - std::exp (-1.0f / (0.005f * (float) sr));
+        float z = modZ[(size_t) d]; auto& b = modBuf[(size_t) d];
+        for (int i = 0; i < len; ++i) { z += a * (b[(size_t) i] - z); b[(size_t) i] = z; }
+        modZ[(size_t) d] = std::abs (z) < 1.0e-5f ? 0.0f : z;
+    };
+    auto modAvg = [this] (int d, int s0, int m) { float a = 0.0f; for (int i = 0; i < m; ++i) a += modBuf[(size_t) d][(size_t) (s0 + i)]; return a / (float) m; };
     const float eAtt = param ("envAtt"), eHold = param ("envHold"), eDec = param ("envDec"), eSus = param ("envSus") * 0.01f;
     const int lfoShape = (int) param ("lfoShape"), lfoSyncI = juce::jlimit (0, 10, (int) param ("lfoSync"));
     const bool lfoRetrig = param ("lfoRetrig") > 0.5f;
@@ -862,14 +897,15 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         if (envOn)
         {
             const float ev = env.next (sr, eAtt, eHold, eDec, eSus);
-            modBuf[(size_t) envDest][(size_t) i] += ev * envDepth;
+            for (int k = 0; k < nEnv; ++k) modBuf[(size_t) envD[k]][(size_t) i] += ev * envA[k];
         }
         if (lfoOn)
         {
             if (lfoFromHost) lfo.phase = (blockPpq + (double) i / sr * hostBpm / 60.0) / mod::lfoSyncBeats[lfoSyncI] + lfoPhase0;
             else lfo.phase += lfoHz / sr;
             if (lfo.phase > 1.0e6) lfo.phase -= std::floor (lfo.phase);
-            modBuf[(size_t) lfoDest][(size_t) i] += lfo.shapeAt (lfoShape, lfo.phase) * lfoDepth;
+            const float lv = lfo.shapeAt (lfoShape, lfo.phase);
+            for (int k = 0; k < nLfo; ++k) modBuf[(size_t) lfoD[k]][(size_t) i] += lv * lfoA[k];
         }
 
         float g = 1.0f;
@@ -891,7 +927,7 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             const float pos = juce::jmin (1.0f, (float) hitAge[(size_t) i] / juce::jmax (1.0f, curveLenS));
             const float fi = pos * (float) lutSize; const int i0 = juce::jmin (lutSize - 1, (int) fi);
             const float v = (lut[(size_t) i0] + (lut[(size_t) i0 + 1] - lut[(size_t) i0]) * (fi - (float) i0)) * depth;
-            modBuf[(size_t) juce::jlimit (0, mod::NumDest - 1, dest)][(size_t) i] += v;
+            modBuf[(size_t) juce::jlimit (0, mod::numCurveDests - 1, dest)][(size_t) i] += v;
         }
         juce::ignoreUnused (cdb, cch, cbi, cdbB);
         // somma di curva + envelope + LFO -> valori per la distorsione
@@ -901,6 +937,8 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         preGainB[(size_t) i] = juce::Decibels::decibelsToGain (modBuf[mod::DriveB][(size_t) i] * 24.0f);
         pitchMod[(size_t) i] = modBuf[mod::Pitch][(size_t) i] * 12.0f;
     }
+    for (int d = mod::RumbleLevel; d < mod::NumDest; ++d)
+        if (destUsed[d] || modZ[(size_t) d] != 0.0f) { smoothDest (d); destUsed[d] = true; }
     {
         const float pos = (float) hit.samplesSinceHit() / curveLenS;
         curvePos.store (curveOn && pos < 1.0f ? pos : -1.0f);
@@ -1137,7 +1175,26 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
         rz.fadeFrom = resoFade;
         resoFade = juce::jlimit (0.0f, 1.0f, resoFade + (resoWant ? 1.0f : -1.0f) * (float) len / (float) (0.02 * sr));
         rz.fadeTo = resoFade;
-        reso.process (highBuf.getArrayOfWritePointers(), nch, len, rz, lowMono);
+        if (! (modActive (mod::ResoAmount) || modActive (mod::ResoDecay) || modActive (mod::ResoDamp)))
+            reso.process (highBuf.getArrayOfWritePointers(), nch, len, rz, lowMono);
+        else
+        {
+            // modulata: a pezzi da 32 campioni, ogni pezzo con i suoi valori (Amount scorre dentro il pezzo)
+            const auto base = rz;
+            for (int s0 = 0; s0 < len; s0 += 32)
+            {
+                const int m = juce::jmin (32, len - s0);
+                auto rc = base;
+                // con Amount > 0 sul knob la modulazione non lo porta mai a 0 esatto: il risonatore non si ferma e non riparte di colpo
+                rc.amount   = juce::jlimit (base.amount > 0.0f ? 1.0e-4f : 0.0f, 1.0f, base.amount + modAvg (mod::ResoAmount, s0, m));
+                rc.decaySec = juce::jlimit (0.05f, 4.0f, base.decaySec * std::exp2 (3.0f * modAvg (mod::ResoDecay, s0, m)));
+                rc.damp     = juce::jlimit (0.0f, 1.0f, base.damp + modAvg (mod::ResoDamp, s0, m));
+                rc.fadeFrom = base.fadeFrom + (base.fadeTo - base.fadeFrom) * (float) s0 / (float) len;
+                rc.fadeTo   = base.fadeFrom + (base.fadeTo - base.fadeFrom) * (float) (s0 + m) / (float) len;
+                float* chp[2] = { highBuf.getWritePointer (0, s0), highBuf.getWritePointer (nch > 1 ? 1 : 0, s0) };
+                reso.process (chp, nch, m, rc, lowMono != nullptr ? lowMono + s0 : nullptr);
+            }
+        }
     }
 
     // ---- rumble engine (dalla parte distorta, mono)
@@ -1178,7 +1235,22 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
             rs.drawGain = drawGain.data();
         }
         rumblePitchShift.process (rumbleIn.data(), ageForRumble, len, param ("rumblePitch"));   // intonazione del suono che entra
-        rumble.process (rumbleIn.data(), rumbleOut.data(), ageForRumble, len, rs);
+        if (! (modActive (mod::RumbleDrive) || modActive (mod::RumbleTone) || modActive (mod::RumbleDepth)))
+            rumble.process (rumbleIn.data(), rumbleOut.data(), ageForRumble, len, rs);
+        else
+        {
+            const auto base = rs;
+            for (int s0 = 0; s0 < len; s0 += 32)
+            {
+                const int m = juce::jmin (32, len - s0);
+                auto rc = base;
+                rc.driveDb  = juce::jlimit (0.0f, 48.0f, base.driveDb + 24.0f * modAvg (mod::RumbleDrive, s0, m));
+                rc.tone     = juce::jlimit (40.0f, 8000.0f, base.tone * std::exp2 (3.0f * modAvg (mod::RumbleTone, s0, m)));
+                rc.depth    = juce::jlimit (0.0f, 1.0f, base.depth + modAvg (mod::RumbleDepth, s0, m));
+                rc.drawGain = base.drawGain + s0;
+                rumble.process (rumbleIn.data() + s0, rumbleOut.data() + s0, ageForRumble + s0, m, rc);
+            }
+        }
         float rp = 0.0f; for (int i = 0; i < len; ++i) rp = juce::jmax (rp, std::abs (rumbleOut[(size_t) i]));
         rumblePeak.store (juce::jmax (rp, rumblePeak.load() * 0.9f));
     }
@@ -1186,6 +1258,9 @@ void FoldProcessor::processChunk (juce::AudioBuffer<float>& buffer, int start, i
     rumbleSignS.setTargetValue (param ("rumbleInv") > 0.5f ? -1.0f : 1.0f);
     const bool trackEnv = rumbleOn;
     for (int i = 0; i < len; ++i) rumbleGainNow[(size_t) i] = rumbleSignS.getNextValue() * rumbleFadeS.getNextValue();
+    if (modActive (mod::RumbleLevel))   // Rumble Level modulato: ±24 dB, al massimo +12 dB sopra il knob
+        for (int i = 0; i < len; ++i)
+            rumbleGainNow[(size_t) i] *= juce::Decibels::decibelsToGain (juce::jmin (12.0f, 24.0f * modBuf[mod::RumbleLevel][(size_t) i]));
     // ---- somma, mix, uscita, bypass
     for (int i = 0; i < len; ++i)
     {
