@@ -1,6 +1,7 @@
-// Genera i preset della bank INFEED (.fkpreset) e li verifica: carica ogni file come farebbe il plugin,
-// renderizza un kick finto e controlla livelli, NaN e polarità del sub (mai fuori fase).
-// Uso: HOME=/tmp/fkhome ./FoldPresets   -> scrive in ~/Music/INFEED/FORGE KICK/Presets/INFEED
+// Genera i preset INFEED divisi per categoria (una bank per tipo di sample che entra nel plugin:
+// Full Kick, High Punch, Low Punch, Tail, Rumble) e li verifica: carica ogni file come farebbe il plugin,
+// lo fa suonare sul sample giusto per la categoria e controlla livelli, NaN e polarità del sub (mai fuori fase).
+// Uso: HOME=/tmp/fkhome ./FoldPresets   -> scrive in ~/Music/INFEED/FORGE KICK/Presets/<categoria>
 #include "../Source/PluginProcessor.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cstdio>
@@ -9,7 +10,7 @@
 using M = fold::Model;
 static void setP (FoldProcessor& p, const char* id, float v) { auto* par = p.apvts.getParameter (id); jassert (par != nullptr); par->setValueNotifyingHost (par->convertTo0to1 (v)); }
 
-struct Def { const char* name; std::vector<std::pair<const char*, float>> v; int curveShape = 0; std::vector<curve::Node> rumbleCurve = {}; };
+struct Def { const char* name; std::vector<std::pair<const char*, float>> v; int curveShape = 0; std::vector<curve::Node> rumbleCurve = {}; const char* bank = "Full Kick"; };
 
 static const double sr = 44100; static const int N = 44100 * 2, B = 512;
 
@@ -25,9 +26,45 @@ static std::vector<float> makeKick()
     return kick;
 }
 
+// sample di prova per categoria (120 BPM, un colpo ogni quarto)
+static std::vector<float> makeInput (const juce::String& bank)
+{
+    if (bank == "Full Kick") return makeKick();
+    std::vector<float> x (N); juce::Random rnd (11); double ph = 0; float lp1 = 0, lp2 = 0, hpz = 0;
+    for (int i = 0; i < N; i++)
+    {
+        const int k = i % 22050; const double t = k / sr; float v = 0;
+        if (bank == "High Punch")         // click / top: rumore + tono a 1-3 kHz, 40 ms, niente basse
+        {
+            ph += 2 * M_PI * (1200 + 1800 * std::exp (-t * 60)) / sr;
+            const float raw = (float) ((0.6 * std::sin (ph) + 0.5 * (rnd.nextFloat() * 2 - 1)) * std::exp (-t * 70));
+            hpz += 0.03f * (raw - hpz); v = 0.9f * (raw - hpz);
+        }
+        else if (bank == "Low Punch")     // corpo del colpo: 220 -> 90 Hz, corto
+        {
+            ph += 2 * M_PI * (90 + 130 * std::exp (-t * 35)) / sr;
+            v = (float) (0.9 * std::sin (ph) * std::exp (-t * 18));
+        }
+        else if (bank == "Tail")          // coda lunga e tonale: 60 -> 48 Hz
+        {
+            ph += 2 * M_PI * (48 + 12 * std::exp (-t * 8)) / sr;
+            v = (float) (0.9 * std::sin (ph) * (1 - std::exp (-t * 300)) * std::exp (-t * 2.5));
+        }
+        else                              // Rumble: rumore scuro + 45 Hz, sale dopo il colpo e si spegne prima del successivo
+        {
+            ph += 2 * M_PI * 45 / sr;
+            const float n = rnd.nextFloat() * 2 - 1; lp1 += 0.02f * (n - lp1); lp2 += 0.02f * (lp1 - lp2);
+            const double shp = std::sin (M_PI * std::min (1.0, t / 0.5));
+            v = (float) ((0.35 * std::sin (ph) + 6.0 * lp2) * shp * shp);
+        }
+        x[(size_t) i] = v;
+    }
+    return x;
+}
+
 struct Res { double peak = 0, rms = 0, subCorr = 0; bool bad = false; int lat = 0; std::vector<float> out; };
 
-static Res render (FoldProcessor& p, const std::vector<float>& kick)
+static Res render (FoldProcessor& p, const std::vector<float>& kick)   // "kick" = il sample di prova
 {
     p.prepareToPlay (sr, B); juce::Thread::sleep (500);
     juce::AudioBuffer<float> buf (2, B); juce::MidiBuffer m; Res r; r.out.resize ((size_t) N);
@@ -91,10 +128,46 @@ int main()
         { "Broken Speaker",    { {"shape",M::TriFold},{"drive",16},{"charA",.6f},{"bias",.25f},{"stageB",1},{"shapeB",M::Rectify},{"driveB",4},{"charB",.4f},
                                  {"focusType",3},{"focusFreq",900},{"focusGain",8},{"sub",80},{"tone",6500},{"gate",-55},
                                  {"envOn",1},{"envDest",mod::DriveA},{"envDepth",-50},{"envAtt",1},{"envHold",10},{"envDec",200},{"envSus",20} } },
+
+        // ---------- High Punch: il click / la parte alta del colpo (niente sub da tenere)
+        { "Razor Click",       { {"shape",M::HardClip},{"drive",14},{"charA",.4f},{"transient",45},{"focusType",1},{"focusFreq",400},{"focusGain",2},{"tone",15000} }, 0, {}, "High Punch" },
+        { "Metal Snap",        { {"shape",M::Metal},{"drive",12},{"charA",.5f},{"transient",30},{"tone",13000},
+                                 {"resoOn",1},{"resoKey",5},{"resoOct",2},{"resoChord",2},{"resoMaterial",1},{"resoAmount",40},{"resoDecay",180},{"resoDamp",30},{"resoStrike",80} }, 0, {}, "High Punch" },
+        { "Crushed Top",       { {"shape",M::Crush},{"drive",10},{"charA",.55f},{"stageB",1},{"shapeB",M::Fuzz},{"driveB",6},{"charB",.4f},{"tone",11000},{"gate",-50} }, 0, {}, "High Punch" },
+        { "Wide Spark",        { {"shape",M::Laser},{"drive",16},{"charA",.6f},{"transient",25},{"tone",16000},{"imgW3",180},{"imgW4",220} }, 0, {}, "High Punch" },
+
+        // ---------- Low Punch: il corpo del colpo (80-250 Hz). Sub Keep a 110 Hz: la fondamentale resta pulita e in fase col sub
+        { "Body Slam",         { {"shape",M::SoftClip},{"drive",14},{"charA",.5f},{"stageB",1},{"shapeB",M::Diode},{"driveB",6},{"charB",.4f},
+                                 {"focusFreq",150},{"focusGain",5},{"sub",110},{"tone",7000} }, 0, {}, "Low Punch" },
+        { "Warm Knock",        { {"shape",M::SineFold},{"drive",9},{"charA",.3f},{"transient",20},{"sub",110},{"tone",6000} }, 0, {}, "Low Punch" },
+        { "Tight Thump",       { {"shape",M::Diode},{"drive",16},{"charA",.6f},{"transient",35},{"tail",-50},{"gate",-45},{"sub",110},{"tone",8000} }, 0, {}, "Low Punch" },
+        { "Punch Bloom",       { {"shape",M::Laser},{"drive",10},{"charA",.4f},{"sub",110},{"tone",9000},
+                                 {"envOn",1},{"envDest",mod::DriveA},{"envDepth",35},{"envAtt",0.5f},{"envHold",8},{"envDec",120},{"envSus",0},
+                                 {"envDest2",mod::Tone + 1},{"envDepth2",30} }, 0, {}, "Low Punch" },
+
+        // ---------- Tail: la coda lunga del kick
+        { "Tail Grind",        { {"shape",M::Diode},{"drive",18},{"charA",.5f},{"tail",60},{"sub",70},{"tone",8000} }, 0, {}, "Tail" },
+        { "Saw Tail",          { {"shape",M::Fuzz},{"drive",14},{"charA",.45f},{"tail",40},{"sub",70},{"tone",7000},
+                                 {"lfoOn",1},{"lfoDest",mod::CharA},{"lfoDepth",40},{"lfoShape",mod::SawDown},{"lfoSync",5},{"lfoRetrig",1} }, 0, {}, "Tail" },
+        { "Hum Tail",          { {"shape",M::MetalLock},{"drive",14},{"charA",.5f},{"tail",30},{"sub",70},{"tone",9000},
+                                 {"resoOn",1},{"resoKey",5},{"resoOct",1},{"resoChord",1},{"resoAmount",30},{"resoDecay",900},{"resoDamp",50} }, 0, {}, "Tail" },
+        { "Swelling Tail",     { {"shape",M::SineFold},{"drive",8},{"charA",.4f},{"stageB",1},{"shapeB",M::SoftClip},{"driveB",6},{"charB",.5f},{"sub",70},{"tone",9000},
+                                 {"resoOn",1},{"resoKey",5},{"resoOct",1},{"resoChord",3},{"resoAmount",10},{"resoDecay",700},
+                                 {"envOn",1},{"envDest",mod::DriveA},{"envDepth",-40},{"envAtt",0.5f},{"envHold",0},{"envDec",450},{"envSus",0},
+                                 {"envDest2",mod::ResoAmount + 1},{"envDepth2",-40} }, 0, {}, "Tail" },
+
+        // ---------- Rumble: un sample di rumble già fatto
+        { "Rumble Grit",       { {"shape",M::Diode},{"drive",14},{"charA",.5f},{"sub",60},{"tone",3500} }, 0, {}, "Rumble" },
+        { "Rumble Chew",       { {"shape",M::Crush},{"drive",10},{"charA",.5f},{"focusType",3},{"focusFreq",220},{"focusGain",6},{"sub",55},{"tone",4000} }, 0, {}, "Rumble" },
+        { "Rumble Gate 16",    { {"shape",M::Fuzz},{"drive",12},{"charA",.4f},{"sub",60},{"tone",4500},
+                                 {"lfoOn",1},{"lfoDest",mod::Mix},{"lfoDepth",-45},{"lfoShape",mod::Square},{"lfoSync",5},
+                                 {"lfoDest2",mod::DriveA + 1},{"lfoDepth2",25} }, 0, {}, "Rumble" },
+        { "Rumble Wobble",     { {"shape",M::Laser},{"drive",12},{"charA",.4f},{"sub",60},{"tone",3000},
+                                 {"lfoOn",1},{"lfoDest",mod::Tone},{"lfoDepth",35},{"lfoShape",mod::Sine},{"lfoSync",4},
+                                 {"lfoDest2",mod::DriveA + 1},{"lfoDepth2",20} }, 0, {}, "Rumble" },
     };
 
-    auto dir = FoldProcessor::userPresetDir().getChildFile ("INFEED");
-    dir.createDirectory();
+
     const double target = 0.85;   // circa -1.4 dBFS di picco
     bool allOk = true;
     for (auto& d : defs)
@@ -108,8 +181,10 @@ int main()
             p.setRumbleCurve (d.rumbleCurve.empty() ? FoldProcessor::defaultRumbleCurve() : d.rumbleCurve);
         };
         // 1) livello: misura con Output 0 dB e porta il picco a target
+        const auto input = makeInput (d.bank);
+        auto dir = FoldProcessor::userPresetDir().getChildFile (d.bank); dir.createDirectory();
         float outDb = 0;
-        { FoldProcessor p; configure (p, 0); auto r = render (p, kick); outDb = (float) juce::jlimit (-24.0, 12.0, 20.0 * std::log10 (target / std::max (1e-6, r.peak))); }
+        { FoldProcessor p; configure (p, 0); auto r = render (p, input); outDb = (float) juce::jlimit (-24.0, 12.0, 20.0 * std::log10 (target / std::max (1e-6, r.peak))); }
         outDb = std::round (outDb * 10.0f) / 10.0f;
         // 2) scrivi il file nello stesso formato di saveUserPreset
         FoldProcessor p; configure (p, outDb);
@@ -126,14 +201,16 @@ int main()
     FoldProcessor probe; probe.rescanUserPresets();
     for (int i = probe.numFactoryPresets(); i < probe.getNumPrograms(); ++i)
     {
-        if (probe.getProgramBank (i) != "INFEED") continue;
+        const auto bank = probe.getProgramBank (i);
+        if (! (bank == "Full Kick" || bank == "High Punch" || bank == "Low Punch" || bank == "Tail" || bank == "Rumble")) continue;
         FoldProcessor p; p.rescanUserPresets(); p.setCurrentProgram (i);
-        auto r = render (p, kick);
-        const bool ok = ! r.bad && r.peak < 1.0 && r.subCorr > 0.5;
+        auto r = render (p, makeInput (bank));
+        // polarità del sub: conta solo dove il sample ha basse (non nel click della High Punch)
+        const bool ok = ! r.bad && r.peak < 1.0 && (bank == "High Punch" || r.subCorr > 0.5);
         allOk &= ok;
-        printf ("%-20s out=%+5.1f dB  peak=%.3f  rms=%.3f  subCorr=%+.2f  %s\n", p.getProgramName (i).toRawUTF8(),
+        printf ("%-10s %-20s out=%+5.1f dB  peak=%.3f  rms=%.3f  subCorr=%+.2f  %s\n", bank.toRawUTF8(), p.getProgramName (i).toRawUTF8(),
                 p.apvts.getRawParameterValue ("out")->load(), r.peak, r.rms, r.subCorr, ok ? "ok" : "CHECK");
-        juce::File w ("/tmp/fkpresets/" + p.getProgramName (i) + ".wav"); w.getParentDirectory().createDirectory(); w.deleteFile();
+        juce::File w ("/tmp/fkpresets/" + bank + "/" + p.getProgramName (i) + ".wav"); w.getParentDirectory().createDirectory(); w.deleteFile();
         juce::WavAudioFormat wf; auto os = w.createOutputStream();
         std::unique_ptr<juce::AudioFormatWriter> wr (wf.createWriterFor (os.release(), sr, 1, 24, {}, 0));
         juce::AudioBuffer<float> ob (1, N); ob.copyFrom (0, 0, r.out.data(), N); wr->writeFromAudioSampleBuffer (ob, 0, N);
