@@ -24,7 +24,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     std::vector<std::unique_ptr<RangedAudioParameter>> p;
     using F = AudioParameterFloat; using A = AudioParameterFloatAttributes;
 
-    auto db  = A().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; });
+    auto db  = A().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return String (std::abs (v) < 0.05f ? 0.0f : v, 1) + " dB"; });
     auto pct = A().withLabel ("%").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " %"; });
     auto bip = A().withStringFromValueFunction ([] (float v, int) { return (v > 0 ? "+" : "") + String (juce::roundToInt (v)) + " %"; });
     auto ch  = A().withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v * 100.0f)) + " %"; });
@@ -34,7 +34,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "shape", 1 }, "Model A", modelList(), (int) fold::Model::SoftClip));
     p.push_back (std::make_unique<F> (ParameterID { "charA", 2 }, "Character A", NormalisableRange<float> (0.0f, 1.0f, 0.001f), 0.0f, ch));
     p.push_back (std::make_unique<F> (ParameterID { "bias", 1 }, "Bias", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f,
-        A().withStringFromValueFunction ([] (float v, int) { return String (v * 100.0f, 0) + " %"; })));
+        A().withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v * 100.0f)) + " %"; })));
 
     // --- stadio B
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "stageB", 2 }, "Stage B", false));
@@ -60,7 +60,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     { StringArray m; for (auto* n : pitch::posNames) m.add (n);
       p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "pitchPos", 7 }, "Pitch Position", m, 0, juce::AudioParameterChoiceAttributes().withAutomatable (false))); }
     p.push_back (std::make_unique<F> (ParameterID { "pitchSemi", 7 }, "Pitch", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 0.0f,
-        A().withLabel ("st").withStringFromValueFunction ([] (float v, int) { return (v > 0.0049f ? "+" : "") + String (v, 2) + " st"; })));
+        A().withLabel ("st").withStringFromValueFunction ([] (float v, int) { return (v > 0.0049f ? "+" : "") + String (std::abs (v) < 0.005f ? 0.0f : v, 2) + " st"; })));
     NormalisableRange<float> glR (0.0f, 500.0f, 1.0f); glR.setSkewForCentre (80.0f);
     p.push_back (std::make_unique<F> (ParameterID { "pitchGlide", 7 }, "Pitch Glide", glR, 0.0f,
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return v < 0.5f ? String ("Off") : String (juce::roundToInt (v)) + " ms"; })));
@@ -80,7 +80,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
     p.push_back (std::make_unique<F> (ParameterID { "tone", 1 }, "Tone", toneRange, 22000.0f,
         A().withLabel ("Hz").withStringFromValueFunction ([] (float v, int) { return v >= 21000.0f ? String ("Off") : hzText (v); })));
     p.push_back (std::make_unique<F> (ParameterID { "gate", 2 }, "Gate", NormalisableRange<float> (-80.0f, -10.0f, 0.1f), -80.0f,
-        A().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return v <= -79.9f ? String ("Off") : String (v, 0) + " dB"; })));
+        A().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return v <= -79.9f ? String ("Off") : String (juce::roundToInt (v)) + " dB"; })));
     p.push_back (std::make_unique<F> (ParameterID { "mix", 1 }, "Mix", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pct));
     p.push_back (std::make_unique<F> (ParameterID { "out", 1 }, "Output", NormalisableRange<float> (-24.0f, 12.0f, 0.01f), 0.0f, db));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "clipMode", 2 }, "Out Clip", StringArray { "Off", "Soft", "Hard" }, 0));
@@ -100,7 +100,7 @@ APVTS::ParameterLayout FoldProcessor::createLayout()
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "rumbleType", 4 }, "Rumble Type", types, rumbleir::Hall));
     }
     p.push_back (std::make_unique<F> (ParameterID { "rumblePitch", 14 }, "Rumble Pitch", NormalisableRange<float> (-12.0f, 12.0f, 0.01f), 0.0f,
-        A().withLabel ("st").withStringFromValueFunction ([] (float v, int) { return (v > 0.005f ? "+" : "") + String (v, 2) + " st"; })));
+        A().withLabel ("st").withStringFromValueFunction ([] (float v, int) { return (v > 0.005f ? "+" : "") + String (std::abs (v) < 0.005f ? 0.0f : v, 2) + " st"; })));
     p.push_back (std::make_unique<F> (ParameterID { "rumblePre", 4 }, "Rumble Pre-delay", NormalisableRange<float> (0.0f, 250.0f, 0.1f), 0.0f,
         A().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (juce::roundToInt (v)) + " ms"; })));
     p.push_back (std::make_unique<F> (ParameterID { "rumbleChar", 10 }, "Rumble Character", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pct));
