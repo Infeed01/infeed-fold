@@ -246,6 +246,14 @@ std::vector<curve::Node> FoldProcessor::defaultRumbleCurve()
 // ---------- preset ----------
 const std::vector<Preset>& FoldProcessor::presets()
 {
+    // nel plugin resta solo Init: i preset veri sono le bank in ~/Music/INFEED/FORGE KICK/Presets
+    static const std::vector<Preset> list { { "Init", { } } };
+    return list;
+}
+
+// i vecchi preset di fabbrica: non più nel plugin, solo materiale di prova per i test
+const std::vector<Preset>& FoldProcessor::testPresets()
+{
     using M = fold::Model;
     static const std::vector<Preset> list {
         { "Init", { } },
@@ -300,17 +308,27 @@ void FoldProcessor::setCurrentProgram (int index)
         return;
     }
     currentProgram = index;
+    applyPreset (presets()[(size_t) index], false);
+}
+
+void FoldProcessor::loadTestPreset (int index)
+{
+    if (juce::isPositiveAndBelow (index, (int) testPresets().size())) applyPreset (testPresets()[(size_t) index], index > 0);
+}
+
+void FoldProcessor::applyPreset (const Preset& pr, bool legacyDefaults)
+{
     // prima tutto ai valori di default, poi i valori del preset
     for (auto* prm : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
             if (r->getParameterID() != "os" && r->getParameterID() != "bypass" && ! isLockParam (r->getParameterID())) r->setValueNotifyingHost (r->getDefaultValue());
     // i preset di fabbrica sono stati creati con i vecchi default (Laser, Drive 12/6 dB, Output -6 dB)
-    if (index > 0)
+    if (legacyDefaults)
         for (auto [id, v] : std::initializer_list<std::pair<const char*, float>> { {"shape", (float) fold::Model::Laser}, {"drive", 12.0f}, {"driveB", 6.0f}, {"out", -6.0f} })
             if (auto* r = apvts.getParameter (id)) r->setValueNotifyingHost (r->convertTo0to1 (v));
-    for (auto& [id, v] : presets()[(size_t) index].values)
+    for (auto& [id, v] : pr.values)
         if (auto* r = apvts.getParameter (id)) r->setValueNotifyingHost (r->convertTo0to1 (v));
-    setCurve (curve::shape (presets()[(size_t) index].curveShape));
+    setCurve (curve::shape (pr.curveShape));
     setRumbleCurve (defaultRumbleCurve());
     history.undo.clear(); history.redo.clear();
 }
@@ -1365,6 +1383,7 @@ void FoldProcessor::getStateInformation (juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     state.setProperty ("stateVersion", 2, nullptr);
     state.setProperty ("program", currentProgram, nullptr);
+    state.setProperty ("nFactory", numFactoryPresets(), nullptr);
     state.setProperty ("uiPage", uiPage.load(), nullptr);
     state.setProperty ("curve", curve::toString (getCurve()), nullptr);
     state.setProperty ("rumbleCurve", curve::toString (getRumbleCurve()), nullptr);
@@ -1379,7 +1398,13 @@ void FoldProcessor::setStateInformation (const void* data, int sizeInBytes)
         {
             auto vt = juce::ValueTree::fromXml (*xml);
             migrateState (vt);
-            currentProgram = juce::jlimit (0, juce::jmax (0, getNumPrograms() - 1), (int) vt.getProperty ("program", 0));
+            {
+                // i progetti vecchi contavano 14 preset di fabbrica prima di quelli utente
+                const int nf = (int) vt.getProperty ("nFactory", 14);
+                int prog = (int) vt.getProperty ("program", 0);
+                prog = prog < nf ? 0 : prog - nf + numFactoryPresets();
+                currentProgram = juce::jlimit (0, juce::jmax (0, getNumPrograms() - 1), prog);
+            }
             uiPage = juce::jlimit (0, 5, (int) vt.getProperty ("uiPage", 0));
             apvts.replaceState (vt);
             { const juce::ScopedLock sl (irLock); irPath = vt.getProperty ("irPath", "").toString(); }

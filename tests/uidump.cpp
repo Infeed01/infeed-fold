@@ -388,7 +388,7 @@ int main()
         fprintf (stderr, "  worst click ratio %.2f\n", worst);
         return 0;
     }
-    FoldProcessor p; p.setCurrentProgram (1);
+    FoldProcessor p; p.loadTestPreset (1);
     const double sr = 44100; const int B = 512;
     p.prepareToPlay (sr, B);
     UiBridge br (p);
@@ -487,7 +487,7 @@ int main()
     // plugin appena inserito (e Init da un altro preset): l'uscita deve essere identica all'ingresso ritardato
     for (int scenario = 0; scenario < 2; ++scenario)
     {
-        FoldProcessor q; if (scenario == 1) { q.setCurrentProgram (3); q.setCurrentProgram (0); }
+        FoldProcessor q; if (scenario == 1) { q.loadTestPreset (3); q.setCurrentProgram (0); }
         q.prepareToPlay (sr, B);
         juce::AudioBuffer<float> b4 (2, B); std::vector<float> in, out; double ph4 = 0; const int per = (int) (sr * 0.4);
         for (int s = 0; s < per * 3; s += B)
@@ -526,7 +526,7 @@ int main()
     {
         auto run = [&] (bool on, int mode, int pos, float semis, std::vector<float>& outL, int& lat)
         {
-            FoldProcessor q; q.setCurrentProgram (1); q.prepareToPlay (sr, B);
+            FoldProcessor q; q.loadTestPreset (1); q.prepareToPlay (sr, B);
             auto setp = [&] (const char* id, float v) { auto* r = q.apvts.getParameter (id); r->setValueNotifyingHost (r->convertTo0to1 (v)); };
             setp ("pitchOn", on ? 1.0f : 0.0f); setp ("pitchMode", (float) mode); setp ("pitchPos", (float) pos); setp ("pitchSemi", semis);
             juce::AudioBuffer<float> b3 (2, B); double ph3 = 0; const int per = (int) (sr * 0.4);

@@ -46,14 +46,14 @@ int main()
             run (std::string ("A_") + fold::modelNames[mdl] + "_c" + std::to_string ((int) (c * 10)),
                  [&] (FoldProcessor& p) { setP (p, "shape", (float) mdl); setP (p, "charA", c); setP (p, "drive", 18); setP (p, "out", 0); });
 
-    for (int i = 0; i < (int) FoldProcessor::presets().size(); ++i)
-        run (std::string ("preset_") + FoldProcessor::presets()[(size_t) i].name, [&] (FoldProcessor& p) { p.setCurrentProgram (i); });
+    for (int i = 0; i < (int) FoldProcessor::testPresets().size(); ++i)
+        run (std::string ("preset_") + FoldProcessor::testPresets()[(size_t) i].name, [&] (FoldProcessor& p) { p.loadTestPreset (i); });
 
     std::vector<float> o; int L = run ("mix0_sub_check", [&] (FoldProcessor& p) { setP (p, "mix", 0); setP (p, "out", 0); setP (p, "sub", 0); }, &o);
     double err = 0; for (int i = L; i < N; i++) err = std::max (err, (double) std::abs (o[(size_t) i] - kick[(size_t) (i - L)]));
     printf ("  mix0 max err vs input delayed: %.6f\n", err);
-    run ("autogain_on", [&] (FoldProcessor& p) { p.setCurrentProgram (1); setP (p, "out", 0); });
-    run ("autogain_off", [&] (FoldProcessor& p) { p.setCurrentProgram (1); setP (p, "out", 0); });
+    run ("autogain_on", [&] (FoldProcessor& p) { p.loadTestPreset (1); setP (p, "out", 0); });
+    run ("autogain_off", [&] (FoldProcessor& p) { p.loadTestPreset (1); setP (p, "out", 0); });
     run ("tail+100", [&] (FoldProcessor& p) { setP (p, "tail", 100); setP (p, "out", 0); });
     run ("transient+100_os8", [&] (FoldProcessor& p) { setP (p, "transient", 100); setP (p, "os", 3); setP (p, "out", 0); });
     run ("gate-40", [&] (FoldProcessor& p) { setP (p, "gate", -40); setP (p, "drive", 40); setP (p, "out", 0); setP (p, "clipMode", 2); });
@@ -82,7 +82,7 @@ int main()
     // auto gain: volume ponderato K di uscita vs ingresso, con distorsioni molto diverse
     for (int pr : { 1, 3, 4, 5, 7 })
     {
-        std::vector<float> oa; int La = run ("ag_" + std::to_string (pr), [&] (FoldProcessor& p) { p.setCurrentProgram (pr); setP (p, "out", 0); }, &oa, true);
+        std::vector<float> oa; int La = run ("ag_" + std::to_string (pr), [&] (FoldProcessor& p) { p.loadTestPreset (pr); setP (p, "out", 0); }, &oa, true);
         // misura semplice in stile K (shelf alte + passa alto) sull'ultima metà
         auto kw = [&] (const std::vector<float>& v, int off) {
             juce::dsp::IIR::Filter<float> a, b; a.coefficients = juce::dsp::IIR::Coefficients<float>::makeHighShelf (sr, 1681.0, 0.7071, 1.585f);
@@ -106,7 +106,7 @@ int main()
 
     // screenshot interfaccia
     {
-        FoldProcessor p; p.setCurrentProgram (1); p.prepareToPlay (sr, B);
+        FoldProcessor p; p.loadTestPreset (1); p.prepareToPlay (sr, B);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
         ed->setVisible (true);
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);

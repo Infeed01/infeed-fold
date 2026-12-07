@@ -48,6 +48,7 @@ public:
     // preset personali: file in ~/Music/INFEED/FORGE KICK/Presets, elencati dopo quelli di fabbrica
     static juce::File userPresetDir();
     void rescanUserPresets();
+    void applyPreset (const Preset& pr, bool legacyDefaults);
     int numFactoryPresets() const { return (int) presets().size(); }
     bool isUserPreset (int i) const { return i >= numFactoryPresets() && i < numFactoryPresets() + (int) userPresets.size(); }
     bool saveUserPreset (const juce::String& name, const juce::String& bank = {});   // salva lo stato attuale e lo seleziona
@@ -65,6 +66,8 @@ public:
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     static const std::vector<Preset>& presets();
+    static const std::vector<Preset>& testPresets();   // vecchi preset di fabbrica, solo per i test
+    void loadTestPreset (int index);
     juce::AudioProcessorValueTreeState apvts;
     UndoHistory history;   // Cmd+Z dall'interfaccia (solo thread dei messaggi)
 
