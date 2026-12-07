@@ -30,6 +30,7 @@ static std::vector<float> makeKick()
 static std::vector<float> makeInput (const juce::String& bank)
 {
     if (bank == "Full Kick") return makeKick();
+    if (bank == "Rumble Generator") return makeInput ("Low Punch");   // il generatore parte da un low punch
     std::vector<float> x (N); juce::Random rnd (11); double ph = 0; float lp1 = 0, lp2 = 0, hpz = 0;
     for (int i = 0; i < N; i++)
     {
@@ -62,7 +63,7 @@ static std::vector<float> makeInput (const juce::String& bank)
     return x;
 }
 
-struct Res { double peak = 0, rms = 0, subCorr = 0; bool bad = false; int lat = 0; std::vector<float> out; };
+struct Res { double peak = 0, rms = 0, subCorr = 0, punchCorr = 0, tailRatio = 0; bool bad = false; int lat = 0; std::vector<float> out; };
 
 static Res render (FoldProcessor& p, const std::vector<float>& kick)   // "kick" = il sample di prova
 {
@@ -88,6 +89,17 @@ static Res render (FoldProcessor& p, const std::vector<float>& kick)   // "kick"
     double ab = 0, aa = 0, bb = 0;
     for (int i = r.lat + 2000; i < N; i++) { const double x = a[(size_t) (i - r.lat)], y = b[(size_t) i]; ab += x * y; aa += x * x; bb += y * y; }
     r.subCorr = ab / std::sqrt (aa * bb + 1e-30);
+    // solo sul colpo (primi 80 ms di ogni battito): qui il rumble deve stare giù e il punch resta in fase
+    ab = aa = bb = 0; double head = 0, rest = 0;
+    for (int h = 22050; h < N; h += 22050)
+        for (int k = 0; k < 22050 && h + r.lat + k < N; ++k)
+        {
+            const int i = h + r.lat + k; const double y = r.out[(size_t) i];
+            if (k < 3528) { const double x = a[(size_t) (i - r.lat)], yb = b[(size_t) i]; ab += x * yb; aa += x * x; bb += yb * yb; head += y * y; }
+            else rest += y * y;
+        }
+    r.punchCorr = ab / std::sqrt (aa * bb + 1e-30);
+    r.tailRatio = 10.0 * std::log10 ((rest / (22050 - 3528)) / (head / 3528 + 1e-30) + 1e-30);
     return r;
 }
 
@@ -96,6 +108,10 @@ int main()
     juce::ScopedJuceInitialiser_GUI init;
     const auto kick = makeKick();
     const std::vector<curve::Node> offbeatPump { { 0.0f, -1.0f, 0.5f }, { 0.5f, 1.0f, 0.0f }, { 0.55f, 0.3f, 0.4f }, { 1.0f, 1.0f, 0.0f } };
+    const std::vector<curve::Node> lateSwell  { { 0.0f, -1.0f, 0.0f }, { 0.15f, -1.0f, 0.5f }, { 0.6f, 1.0f, 0.0f }, { 1.0f, 0.6f, 0.0f } };
+    const std::vector<curve::Node> offbeatGate { { 0.0f, -1.0f, 0.0f }, { 0.3f, -1.0f, 0.0f }, { 0.36f, 1.0f, 0.0f }, { 0.7f, 1.0f, 0.0f }, { 0.78f, -1.0f, 0.0f }, { 1.0f, -1.0f, 0.0f } };
+    const std::vector<curve::Node> suckUp     { { 0.0f, -1.0f, 0.0f }, { 0.2f, -1.0f, 0.6f }, { 0.88f, 1.0f, 0.0f }, { 0.96f, -1.0f, 0.0f }, { 1.0f, -1.0f, 0.0f } };
+    const char* RG = "Rumble Generator";
     const std::vector<curve::Node> slowSwell  { { 0.0f, -1.0f, 0.7f }, { 1.0f, 1.0f, 0.0f } };
 
     // valori non elencati = default del plugin (stadio B spento, effetti spenti, sub mono)
@@ -104,35 +120,26 @@ int main()
         // ---------- Full Kick: kick completo
         { "Iron Hammer",       { {"shape",M::MetalLock},{"drive",18},{"charA",.55f},{"stageB",1},{"shapeB",M::HardClip},{"driveB",6},{"charB",.3f},
                                  {"transient",35},{"sub",80},{"tone",11000} } },
-        { "Bunker Breath",     { {"shape",M::Diode},{"drive",15},{"charA",.5f},{"sub",75},{"tone",9500},
-                                 {"rumbleOn",1},{"rumbleType",rumbleir::Hall},{"rumbleLevel",-8},{"rumbleSize",.8f},{"rumbleDrive",16},
-                                 {"rumbleTone",220},{"rumbleDuck",100},{"rumbleChar",60},{"rumbleDrawLen",0},
-                                 {"lfoOn",1},{"lfoDest",mod::RumbleTone},{"lfoDepth",40},{"lfoShape",mod::Sine},{"lfoSync",1},
-                                 {"lfoDest2",mod::RumbleDrive + 1},{"lfoDepth2",35} }, 0, offbeatPump },
         { "Acid Cathedral",    { {"shape",M::Laser},{"drive",13},{"charA",.45f},{"sub",70},{"tone",14000},
                                  {"resoOn",1},{"resoKey",6},{"resoOct",1},{"resoChord",3},{"resoMaterial",1},{"resoAmount",40},
                                  {"resoDecay",520},{"resoDamp",35},{"resoStrike",70},
                                  {"lfoOn",1},{"lfoDest",mod::ResoDamp},{"lfoDepth",50},{"lfoShape",mod::SampleHold},{"lfoSync",5},
                                  {"lfoDest2",mod::CharA + 1},{"lfoDepth2",30} } },
-        { "Tunnel Pressure",   { {"shape",M::Fuzz},{"drive",14},{"charA",.4f},{"sub",80},{"tone",8000},
-                                 {"rumbleOn",1},{"rumbleType",rumbleir::Drop},{"rumbleLevel",-8},{"rumbleSize",.75f},{"rumbleDrive",18},
-                                 {"rumbleTone",200},{"rumbleDuck",90},
-                                 {"envOn",1},{"envDest",mod::DriveA},{"envDepth",30},{"envAtt",0.5f},{"envHold",5},{"envDec",150},{"envSus",0},
-                                 {"envDest2",mod::RumbleDrive + 1},{"envDepth2",-40},
-                                 {"envDest3",mod::RumbleTone + 1},{"envDepth3",-35} } },
         { "Glitch Grinder",    { {"shape",M::Crush},{"drive",12},{"charA",.4f},{"stageB",1},{"shapeB",M::Fuzz},{"driveB",4},{"charB",.3f},{"sub",80},{"tone",10000},
                                  {"lfoOn",1},{"lfoDest",mod::CharA},{"lfoDepth",60},{"lfoShape",mod::SampleHold},{"lfoSync",5},{"lfoRetrig",1},
                                  {"lfoDest2",mod::Tone + 1},{"lfoDepth2",-40},
                                  {"lfoDest3",mod::CharB + 1},{"lfoDepth3",30} } },
-        { "Gated Concrete",    { {"shape",M::Rectify},{"drive",10},{"charA",.6f},{"stageB",1},{"shapeB",M::HardClip},{"driveB",5},{"charB",.2f},
-                                 {"sub",70},{"tone",9000},{"gate",-50},
-                                 {"rumbleOn",1},{"rumbleType",rumbleir::Gated},{"rumbleLevel",-9},{"rumbleSize",.6f},{"rumbleDrive",20},{"rumbleTone",280} } },
         { "Pitch Dive",        { {"shape",M::Laser},{"drive",14},{"charA",.5f},{"transient",25},{"sub",70},{"tone",12000},
                                  {"pitchOn",1},{"pitchMode",0},{"pitchPos",0},{"pitchSemi",0},{"pitchGlide",0},
                                  {"envOn",1},{"envDest",mod::Pitch},{"envDepth",40},{"envAtt",0.5f},{"envHold",5},{"envDec",90},{"envSus",0},
                                  {"envDest2",mod::DriveA + 1},{"envDepth2",35} } },
         { "Broken Speaker",    { {"shape",M::TriFold},{"drive",16},{"charA",.6f},{"bias",.25f},{"stageB",1},{"shapeB",M::Rectify},{"driveB",4},{"charB",.4f},
                                  {"focusType",3},{"focusFreq",900},{"focusGain",8},{"sub",80},{"tone",6500},{"gate",-55} } },
+
+        { "Steel Bloom",       { {"shape",M::Metal},{"drive",12},{"charA",.45f},{"stageB",1},{"shapeB",M::SoftClip},{"driveB",6},{"charB",.4f},
+                                 {"sub",80},{"tone",11000},
+                                 {"lfoOn",1},{"lfoDest",mod::DriveA},{"lfoDepth",35},{"lfoShape",mod::Triangle},{"lfoSync",3},{"lfoRetrig",1},
+                                 {"lfoDest2",mod::CharB + 1},{"lfoDepth2",40} } },
 
         // ---------- High Punch: il click / la parte alta del colpo
         { "Razor Click",       { {"shape",M::HardClip},{"drive",14},{"charA",.4f},{"transient",45},{"focusType",1},{"focusFreq",400},{"focusGain",2},{"tone",15000} }, 0, {}, "High Punch" },
@@ -174,35 +181,46 @@ int main()
                                  {"envOn",1},{"envDest",mod::DriveA},{"envDepth",-40},{"envAtt",0.5f},{"envHold",0},{"envDec",450},{"envSus",0},
                                  {"envDest2",mod::ResoAmount + 1},{"envDepth2",-40},
                                  {"envDest3",mod::ResoDamp + 1},{"envDepth3",30} }, 0, {}, "Tail" },
-        { "Tail Rumbler",      { {"shape",M::Diode},{"drive",12},{"charA",.45f},{"sub",70},{"tone",8000},
-                                 {"rumbleOn",1},{"rumbleType",rumbleir::Room},{"rumbleLevel",-10},{"rumbleSize",.6f},{"rumbleDrive",20},{"rumbleTone",200},
-                                 {"lfoOn",1},{"lfoDest",mod::RumbleLevel},{"lfoDepth",40},{"lfoShape",mod::Sine},{"lfoSync",4},{"lfoRetrig",1},
-                                 {"lfoDest2",mod::RumbleTone + 1},{"lfoDepth2",40},
-                                 {"lfoDest3",mod::DriveA + 1},{"lfoDepth3",20} }, 0, {}, "Tail" },
         { "Breathing Tail",    { {"shape",M::Fuzz},{"drive",12},{"charA",.4f},{"tail",30},{"sub",70},{"tone",7500},
                                  {"lfoOn",1},{"lfoDest",mod::DriveA},{"lfoDepth",40},{"lfoShape",mod::Triangle},{"lfoSync",3},
                                  {"lfoDest2",mod::Tone + 1},{"lfoDepth2",40},
                                  {"lfoDest3",mod::Mix + 1},{"lfoDepth3",-20} }, 0, {}, "Tail" },
 
-        // ---------- Rumble: un sample di rumble già fatto
-        { "Rumble Grit",       { {"shape",M::Diode},{"drive",14},{"charA",.5f},{"sub",60},{"tone",3500} }, 0, {}, "Rumble" },
-        { "Rumble Chew",       { {"shape",M::Crush},{"drive",10},{"charA",.5f},{"focusType",3},{"focusFreq",220},{"focusGain",6},{"sub",55},{"tone",4000} }, 0, {}, "Rumble" },
-        { "Rumble Pulse 16",   { {"shape",M::Fuzz},{"drive",12},{"charA",.4f},{"sub",60},{"tone",4500},
-                                 {"lfoOn",1},{"lfoDest",mod::Mix},{"lfoDepth",-60},{"lfoShape",mod::Triangle},{"lfoSync",5},
-                                 {"lfoDest2",mod::DriveA + 1},{"lfoDepth2",25},
-                                 {"lfoDest3",mod::Tone + 1},{"lfoDepth3",-30} }, 0, {}, "Rumble" },
-        { "Rumble Wobble",     { {"shape",M::Laser},{"drive",12},{"charA",.4f},{"sub",60},{"tone",3000},
-                                 {"lfoOn",1},{"lfoDest",mod::Tone},{"lfoDepth",35},{"lfoShape",mod::Sine},{"lfoSync",4},
-                                 {"lfoDest2",mod::DriveA + 1},{"lfoDepth2",20},
-                                 {"lfoDest3",mod::CharA + 1},{"lfoDepth3",30} }, 0, {}, "Rumble" },
-        { "Rumble Tank",       { {"shape",M::Diode},{"drive",11},{"charA",.45f},{"sub",60},{"tone",4000},
-                                 {"resoOn",1},{"resoKey",5},{"resoOct",0},{"resoChord",3},{"resoMaterial",5},{"resoAmount",25},{"resoDecay",900},{"resoDamp",50},
-                                 {"lfoOn",1},{"lfoDest",mod::ResoDamp},{"lfoDepth",50},{"lfoShape",mod::SampleHold},{"lfoSync",7},
-                                 {"lfoDest2",mod::Tone + 1},{"lfoDepth2",30} }, 0, {}, "Rumble" },
-        { "Rumble Riser",      { {"shape",M::Fuzz},{"drive",10},{"charA",.4f},{"sub",60},{"tone",3500},
-                                 {"lfoOn",1},{"lfoDest",mod::DriveA},{"lfoDepth",40},{"lfoShape",mod::SawUp},{"lfoSync",2},
-                                 {"lfoDest2",mod::Tone + 1},{"lfoDepth2",40},
-                                 {"lfoDest3",mod::CharA + 1},{"lfoDepth3",30} }, 0, {}, "Rumble" },
+        // ---------- Rumble Generator: entra un low punch, il Rumble Generator crea la coda.
+        // Sub Keep spento (tutto il colpo va nel generatore); la curva disegnata tiene il rumble giù sotto il colpo
+        { "Bunker Breath",     { {"shape",M::Diode},{"drive",12},{"charA",.5f},{"tone",9000},
+                                 {"rumbleOn",1},{"rumbleType",rumbleir::Hall},{"rumbleLevel",-4},{"rumbleSize",.8f},{"rumbleDrive",16},
+                                 {"rumbleTone",220},{"rumbleChar",60},
+                                 {"lfoOn",1},{"lfoDest",mod::RumbleTone},{"lfoDepth",40},{"lfoShape",mod::Sine},{"lfoSync",1},
+                                 {"lfoDest2",mod::RumbleDrive + 1},{"lfoDepth2",30} }, 0, offbeatPump, RG },
+        { "Tunnel Pressure",   { {"shape",M::Fuzz},{"drive",10},{"charA",.4f},{"tone",8000},
+                                 {"rumbleOn",1},{"rumbleType",rumbleir::Drop},{"rumbleLevel",-4},{"rumbleSize",.75f},{"rumbleDrive",20},{"rumbleTone",220},
+                                 {"envOn",1},{"envDest",mod::RumbleDrive},{"envDepth",-40},{"envAtt",0.5f},{"envHold",20},{"envDec",350},{"envSus",0},
+                                 {"envDest2",mod::RumbleTone + 1},{"envDepth2",-35} }, 0, lateSwell, RG },
+        { "Gated Concrete",    { {"shape",M::HardClip},{"drive",12},{"charA",.5f},{"tone",9000},
+                                 {"rumbleOn",1},{"rumbleType",rumbleir::Gated},{"rumbleLevel",-4},{"rumbleSize",.6f},{"rumbleDrive",22},{"rumbleTone",280} }, 0, offbeatGate, RG },
+        { "Rolling Bunker",    { {"shape",M::SineFold},{"drive",12},{"charA",.4f},{"tone",9000},
+                                 {"rumbleOn",1},{"rumbleType",rumbleir::Room},{"rumbleLevel",-3},{"rumbleSize",.8f},{"rumbleDrive",18},{"rumbleTone",200},
+                                 {"rumblePre",20} }, 0, {}, RG },
+        { "Room Roll 16",      { {"shape",M::Diode},{"drive",10},{"charA",.45f},{"tone",8500},
+                                 {"rumbleOn",1},{"rumbleType",rumbleir::Room},{"rumbleLevel",-3},{"rumbleSize",.55f},{"rumbleDrive",18},{"rumbleTone",240},
+                                 {"lfoOn",1},{"lfoDest",mod::RumbleLevel},{"lfoDepth",-45},{"lfoShape",mod::Triangle},{"lfoSync",5},{"lfoRetrig",1},
+                                 {"lfoDest2",mod::RumbleTone + 1},{"lfoDepth2",25} }, 0, offbeatPump, RG },
+        { "Metal Grind",       { {"shape",M::Diode},{"drive",12},{"charA",.5f},{"tone",9000},
+                                 {"rumbleOn",1},{"rumbleType",rumbleir::Metal},{"rumbleLevel",-5},{"rumbleSize",.6f},{"rumbleDrive",24},{"rumbleTone",380},
+                                 {"rumbleChar",70},
+                                 {"lfoOn",1},{"lfoDest",mod::RumbleDrive},{"lfoDepth",40},{"lfoShape",mod::Triangle},{"lfoSync",5},{"lfoRetrig",1},
+                                 {"lfoDest2",mod::RumbleTone + 1},{"lfoDepth2",30} }, 0, lateSwell, RG },
+        { "Reverse Suck",      { {"shape",M::Laser},{"drive",10},{"charA",.4f},{"tone",10000},
+                                 {"rumbleOn",1},{"rumbleType",rumbleir::Reverse},{"rumbleLevel",-3},{"rumbleSize",.5f},{"rumbleDrive",16},{"rumbleTone",300} }, 0, suckUp, RG },
+        { "Sub Drop",          { {"shape",M::SoftClip},{"drive",8},{"charA",.4f},{"tone",9000},
+                                 {"rumbleOn",1},{"rumbleType",rumbleir::Drop},{"rumbleLevel",-2},{"rumbleSize",.4f},{"rumbleDrive",14},{"rumbleTone",900},
+                                 {"rumbleChar",100},{"rumblePitch",-12} }, 0, offbeatPump, RG },
+        { "Tuned Rumble",      { {"shape",M::Laser},{"drive",10},{"charA",.4f},{"tone",10000},
+                                 {"resoOn",1},{"resoKey",5},{"resoOct",1},{"resoChord",1},{"resoAmount",40},{"resoDecay",900},{"resoDamp",40},
+                                 {"rumbleOn",1},{"rumbleType",rumbleir::Hall},{"rumbleLevel",-4},{"rumbleSize",.7f},{"rumbleDrive",18},{"rumbleTone",240},
+                                 {"envOn",1},{"envDest",mod::ResoAmount},{"envDepth",-50},{"envAtt",0.5f},{"envHold",0},{"envDec",250},{"envSus",0},
+                                 {"envDest2",mod::RumbleTone + 1},{"envDepth2",-30} }, 0, {}, RG },
     };
 
 
@@ -240,14 +258,15 @@ int main()
     for (int i = probe.numFactoryPresets(); i < probe.getNumPrograms(); ++i)
     {
         const auto bank = probe.getProgramBank (i);
-        if (! (bank == "Full Kick" || bank == "High Punch" || bank == "Low Punch" || bank == "Tail" || bank == "Rumble")) continue;
+        if (! (bank == "Full Kick" || bank == "High Punch" || bank == "Low Punch" || bank == "Tail" || bank == "Rumble Generator")) continue;
         FoldProcessor p; p.rescanUserPresets(); p.setCurrentProgram (i);
         auto r = render (p, makeInput (bank));
         // polarità del sub: conta solo dove il sample ha basse (non nel click della High Punch)
-        const bool ok = ! r.bad && r.peak < 1.0 && (bank == "High Punch" || r.subCorr > 0.5);
+        const bool rg = bank == "Rumble Generator";
+        const bool ok = ! r.bad && r.peak < 1.0 && (bank == "High Punch" || (rg ? r.punchCorr > 0.5 : r.subCorr > 0.5));
         allOk &= ok;
-        printf ("%-10s %-20s out=%+5.1f dB  peak=%.3f  rms=%.3f  subCorr=%+.2f  %s\n", bank.toRawUTF8(), p.getProgramName (i).toRawUTF8(),
-                p.apvts.getRawParameterValue ("out")->load(), r.peak, r.rms, r.subCorr, ok ? "ok" : "CHECK");
+        printf ("%-16s %-18s out=%+5.1f dB  peak=%.3f  rms=%.3f  subCorr=%+.2f  punchCorr=%+.2f  tail/punch=%+5.1f dB  %s\n", bank.toRawUTF8(), p.getProgramName (i).toRawUTF8(),
+                p.apvts.getRawParameterValue ("out")->load(), r.peak, r.rms, r.subCorr, r.punchCorr, r.tailRatio, ok ? "ok" : "CHECK");
         juce::File w ("/tmp/fkpresets/" + bank + "/" + p.getProgramName (i) + ".wav"); w.getParentDirectory().createDirectory(); w.deleteFile();
         juce::WavAudioFormat wf; auto os = w.createOutputStream();
         std::unique_ptr<juce::AudioFormatWriter> wr (wf.createWriterFor (os.release(), sr, 1, 24, {}, 0));
