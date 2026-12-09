@@ -201,6 +201,21 @@ int main()
         const bool learnOk = stMid == 1 && p.lock.learnState.load() == 2;
         printf ("  Learn interrotto da un riavvio: stato a meta' %d, alla fine %d %s\n", stMid, p.lock.learnState.load(), learnOk ? "ok" : "FAIL");
         if (! learnOk) ++fails;
+        // Learn a brano gia' avviato: risultato subito (stesso blocco), uguale a quello ascoltato
+        p.applyLearn();
+        const float rot1 = p.apvts.getRawParameterValue ("lockRot")->load(), del1 = p.apvts.getRawParameterValue ("lockDelay")->load();
+        const float inv1 = p.apvts.getRawParameterValue ("lockInv")->load();
+        pass ((int) (sr * 2), nullptr);
+        p.lock.learnState.store (0);
+        p.requestLearn(); pass (B, nullptr);
+        const bool inst = p.lock.learnState.load() == 2;
+        p.applyLearn();
+        const float rot2 = p.apvts.getRawParameterValue ("lockRot")->load(), del2 = p.apvts.getRawParameterValue ("lockDelay")->load();
+        const float inv2 = p.apvts.getRawParameterValue ("lockInv")->load();
+        const bool same = inv1 == inv2 && std::abs (rot1 - rot2) < 8.0f && std::abs (del1 - del2) < 0.4f;
+        printf ("  Learn a brano avviato: immediato %s; ascolto %s%+.1f deg %+.2f ms, immediato %s%+.1f deg %+.2f ms %s\n", inst ? "ok" : "FAIL",
+                inv1 > 0.5f ? "INV " : "", rot1, del1, inv2 > 0.5f ? "INV " : "", rot2, del2, same ? "ok" : "FAIL");
+        if (! inst || ! same) ++fails;
     }
     printf (fails ? "FAILED %d\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;

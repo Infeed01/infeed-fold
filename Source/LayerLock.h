@@ -113,7 +113,7 @@ public:
         esE = ezE = 0.0;
         // un Learn in corso non si perde se la DAW riavvia il plugin: riparte da capo al prossimo blocco
         if (learnState.load() == 1) { learnReq.store (learnUseTime ? 1 : 2); learnState.store (0); }
-        learnCount = learnTotal = 0;
+        learnCount = learnTotal = 0; warmCount = 0;
         first = true;
     }
 
@@ -141,9 +141,19 @@ public:
         const int lr = learnReq.exchange (0);
         if (lr != 0)
         {
-            std::fill (c1s.begin(), c1s.end(), 0.0); std::fill (c2s.begin(), c2s.end(), 0.0);
-            esS = ezS = 0.0; learnCount = learnTotal = 0; learnUseTime = lr == 1;
-            learnState.store (1); learnProgress.store (0.0f);
+            learnUseTime = lr == 1;
+            if (warmCount >= (int) (1.5 * fsd))
+            {
+                // l'analisi continua (quella del display) ha gia' abbastanza sub: risultato subito, senza attese
+                learnProgress.store (1.0f);
+                finishLearn (c1e, c2e, esE, ezE);
+            }
+            else
+            {
+                std::fill (c1s.begin(), c1s.end(), 0.0); std::fill (c2s.begin(), c2s.end(), 0.0);
+                esS = ezS = 0.0; learnCount = learnTotal = 0;
+                learnState.store (1); learnProgress.store (0.0f);
+            }
         }
 
         for (int i = 0; i < n; ++i)
@@ -259,6 +269,7 @@ private:
         const double a = emaA;
         esE += a * ((double) sa * sa - esE);
         ezE += a * ((double) la * la - ezE);
+        if (sa * sa > 1.0e-7f) { if (warmCount < (1 << 30)) ++warmCount; }
         const bool learning = learnState.load (std::memory_order_relaxed) == 1;
         if (learning) { esS += (double) sa * sa; ezS += (double) la * la; }
         for (int d = -Q; d <= Q; ++d)
@@ -273,9 +284,9 @@ private:
         {
             ++learnTotal;
             if (sa * sa > 1.0e-7f) ++learnCount;
-            const int need = (int) (3.0 * fsd);
+            const int need = (int) (1.5 * fsd);
             learnProgress.store (juce::jlimit (0.0f, 1.0f, (float) learnCount / (float) need));
-            if (learnCount >= need) finishLearn();
+            if (learnCount >= need) finishLearn (c1s, c2s, esS, ezS);
             else if (learnTotal > (int) (12.0 * fsd)) learnState.store (3);   // 12 s senza abbastanza sub in sidechain
         }
     }
@@ -316,10 +327,10 @@ private:
         return b;
     }
 
-    void finishLearn()
+    void finishLearn (const std::vector<double>& C1, const std::vector<double>& C2, double es, double ez)
     {
-        if (ezS < 1.0e-4 * esS || ezS < 1.0e-9) { learnState.store (4); return; }
-        const auto b = findBest (c1s, c2s, esS, ezS, learnUseTime);
+        if (ez < 1.0e-4 * es || (ez < 1.0e-9 && &C1 == &c1s) || ez <= 1.0e-20) { learnState.store (4); return; }
+        const auto b = findBest (C1, C2, es, ez, learnUseTime);
         double th = b.theta; bool inv = false;
         if (th > juce::MathConstants<double>::halfPi) { th -= juce::MathConstants<double>::pi; inv = true; }
         else if (th < -juce::MathConstants<double>::halfPi) { th += juce::MathConstants<double>::pi; inv = true; }
@@ -372,7 +383,7 @@ private:
     int R = 16, Nd = 257, J = 17, Lh = 63, D = 0, Dm = 240, Q = 16, lagN = 33, fade = 480;
     int phase = 0, m = 0, scPreW = 0, scXp = 0;
     int dCur = 0, dNext = 0, fadePos = 0;
-    int learnCount = 0, learnTotal = 0;
+    int learnCount = 0, learnTotal = 0, warmCount = 0;
     bool learnUseTime = true, first = true;
     float cNow = 1.0f, sNow = 0.0f, cTarget = 1.0f, sTarget = 0.0f, polNow = 1.0f, rotA = 0.01f;
     float polForMeter = 1.0f, cForMeter = 1.0f, sForMeter = 0.0f; int dForMeter = 0;
