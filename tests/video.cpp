@@ -49,6 +49,18 @@ int main (int argc, char** argv)
     rd->read (&in, 0, (int) rd->lengthInSamples, 0, true, true);
 
     FoldProcessor p;
+    // sidechain facoltativo (Layer Lock): un secondo wav che arriva sul bus sidechain
+    juce::AudioBuffer<float> sc;
+    const bool hasSc = script.hasProperty ("sidechain");
+    if (hasSc)
+    {
+        std::unique_ptr<juce::AudioFormatReader> r2 (fm.createReaderFor (juce::File (script["sidechain"].toString())));
+        if (! r2) { fprintf (stderr, "sidechain non letto\n"); return 1; }
+        sc.setSize (2, (int) r2->lengthInSamples); r2->read (&sc, 0, (int) r2->lengthInSamples, 0, true, true);
+        p.enableAllBuses();
+    }
+    const double learnAt = script.getProperty ("learnAt", -1.0);
+    bool learnAsked = false, learnApplied = false;
     if (script.hasProperty ("curve")) p.setCurve (curve::fromString (script["curve"].toString()));
     if (script.hasProperty ("rumbleCurve")) p.setRumbleCurve (curve::fromString (script["rumbleCurve"].toString()));
     const int B = (int) std::round (sr / fps);
@@ -73,7 +85,7 @@ int main (int argc, char** argv)
     apply (0);
     juce::File (outDir.getChildFile ("init.json")).replaceWithText (juce::JSON::toString (br.makeInit(), true));
 
-    juce::AudioBuffer<float> out (2, total), blk (2, B);
+    juce::AudioBuffer<float> out (2, total), blk (hasSc ? 4 : 2, B);
     juce::MidiBuffer midi;
     juce::FileOutputStream ticks (outDir.getChildFile ("ticks.jsonl"));
     ticks.setPosition (0); ticks.truncate();
@@ -85,7 +97,12 @@ int main (int argc, char** argv)
         blk.clear();
         for (int c = 0; c < 2; ++c)
             for (int i = 0; i < len; ++i) blk.setSample (c, i, in.getSample (juce::jmin (c, in.getNumChannels() - 1), (s + i) % n));
+        if (hasSc)
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < len; ++i) blk.setSample (2 + c, i, sc.getSample (juce::jmin (c, sc.getNumChannels() - 1), (s + i) % sc.getNumSamples()));
+        if (learnAt >= 0 && ! learnAsked && s / sr >= learnAt) { p.requestLearn(); learnAsked = true; }
         p.processBlock (blk, midi);
+        if (learnAsked && ! learnApplied && p.lock.learnState.load() == 2) { p.applyLearn(); learnApplied = true; fprintf (stderr, "learn at %.2f s\n", s / sr); }
         for (int c = 0; c < 2; ++c) out.copyFrom (c, s, blk, c, 0, len);
         ticks << juce::JSON::toString (br.makeTick(), true) << "\n";
     }
@@ -94,6 +111,10 @@ int main (int argc, char** argv)
     const int lat = p.getLatencySamples();
     juce::AudioBuffer<float> al (2, total); al.clear();
     for (int c = 0; c < 2; ++c) al.copyFrom (c, 0, out, c, lat, total - lat);
+    // come nel mixer della DAW: il sub in sidechain suona insieme a questo layer
+    if (hasSc && (bool) script.getProperty ("mixSidechain", false))
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < total; ++i) al.addSample (c, i, sc.getSample (juce::jmin (c, sc.getNumChannels() - 1), i % sc.getNumSamples()));
     juce::WavAudioFormat wf;
     outDir.getChildFile ("audio.wav").deleteFile();
     std::unique_ptr<juce::AudioFormatWriter> w (wf.createWriterFor (new juce::FileOutputStream (outDir.getChildFile ("audio.wav")), sr, 2, 24, {}, 0));
