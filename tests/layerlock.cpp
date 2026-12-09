@@ -136,6 +136,72 @@ int main()
             if (bad) ++fails;
         }
     }
+    // ---- latenza fissa con il sidechain collegato, Learn che sopravvive a un riavvio della DAW
+    {
+        const double sr = 48000; const int B = 512, N = (int) (sr * 8);
+        std::vector<float> sub ((size_t) N), lay ((size_t) N);
+        const int per = (int) (sr * 0.4);
+        for (int k = 0; k * per < N; ++k)
+        {
+            double ph = 0;
+            for (int i = 0; i < per && k * per + i < N; ++i)
+            {
+                const double t = i / sr; ph += 2 * M_PI * (48 + 112 * std::exp (-t * 28)) / sr;
+                sub[(size_t) (k * per + i)] = (float) (0.8 * std::sin (ph) * std::exp (-t * 3.0));
+                lay[(size_t) (k * per + i)] = (float) (-0.7 * std::sin (ph + 0.9) * std::exp (-t * 8.0));
+            }
+        }
+        FoldProcessor p; p.enableAllBuses(); p.prepareToPlay (sr, B);
+        juce::AudioBuffer<float> buf (4, B); juce::MidiBuffer mm;
+        std::vector<float> outOff;
+        int s0 = 0;
+        auto pass = [&] (int samples, std::vector<float>* keep)
+        {
+            for (int s = 0; s < samples; s += B)
+            {
+                for (int i = 0; i < B; ++i)
+                {
+                    const size_t k = (size_t) ((s0 + s + i) % N);
+                    buf.setSample (0, i, lay[k]); buf.setSample (1, i, lay[k]); buf.setSample (2, i, sub[k]); buf.setSample (3, i, sub[k]);
+                }
+                p.processBlock (buf, mm);
+                if (keep) for (int i = 0; i < B; ++i) keep->push_back (buf.getSample (0, i));
+            }
+            s0 += samples;
+        };
+        pass (B * 8, &outOff);
+        const int latOff = p.getLatencySamples();
+        // spento: identico allo stesso plugin senza sidechain, solo ritardato della latenza del Layer Lock
+        std::vector<float> ref;
+        {
+            FoldProcessor q; q.prepareToPlay (sr, B);
+            juce::AudioBuffer<float> b2 (2, B);
+            for (int s = 0; s < B * 8; s += B)
+            {
+                for (int i = 0; i < B; ++i) { b2.setSample (0, i, lay[(size_t) (s + i)]); b2.setSample (1, i, lay[(size_t) (s + i)]); }
+                q.processBlock (b2, mm);
+                for (int i = 0; i < B; ++i) ref.push_back (b2.getSample (0, i));
+            }
+            const int dl = latOff - q.getLatencySamples();
+            ref.insert (ref.begin(), (size_t) dl, 0.0f);
+        }
+        double err = 0;
+        for (int i = latOff; i < (int) outOff.size(); ++i) err = std::max (err, (double) std::abs (outOff[(size_t) i] - ref[(size_t) i]));
+        setP (p, "lockOn", 1); pass (B * 4, nullptr);
+        const int latOn = p.getLatencySamples();
+        const bool latOk = latOff == latOn && latOn > 100;
+        printf ("  sidechain collegato: latenza spento %d, acceso %d %s; spento = solo ritardo (err %.1e) %s\n",
+                latOff, latOn, latOk ? "ok" : "FAIL", err, err < 1e-6 ? "ok" : "FAIL");
+        if (! latOk || err >= 1e-6) ++fails;
+        // Learn, poi la DAW riavvia il plugin a meta' ascolto: il Learn deve arrivare in fondo lo stesso
+        p.requestLearn(); pass (B * 40, nullptr);
+        const int stMid = p.lock.learnState.load();
+        p.prepareToPlay (sr, B);
+        for (int k = 0; k < 60 && p.lock.learnState.load() != 2; ++k) pass (B * 10, nullptr);
+        const bool learnOk = stMid == 1 && p.lock.learnState.load() == 2;
+        printf ("  Learn interrotto da un riavvio: stato a meta' %d, alla fine %d %s\n", stMid, p.lock.learnState.load(), learnOk ? "ok" : "FAIL");
+        if (! learnOk) ++fails;
+    }
     printf (fails ? "FAILED %d\n" : "ALL OK\n", fails);
     return fails ? 1 : 0;
 }

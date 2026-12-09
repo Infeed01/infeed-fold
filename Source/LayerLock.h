@@ -111,7 +111,8 @@ public:
         scPreW = 0; scXp = 0; m = 0; phase = 0;
         std::fill (c1e.begin(), c1e.end(), 0.0); std::fill (c2e.begin(), c2e.end(), 0.0);
         esE = ezE = 0.0;
-        if (learnState.load() == 1) learnState.store (0);
+        // un Learn in corso non si perde se la DAW riavvia il plugin: riparte da capo al prossimo blocco
+        if (learnState.load() == 1) { learnReq.store (learnUseTime ? 1 : 2); learnState.store (0); }
         learnCount = learnTotal = 0;
         first = true;
     }

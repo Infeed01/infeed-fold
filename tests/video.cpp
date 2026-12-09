@@ -117,7 +117,7 @@ int main (int argc, char** argv)
             for (int i = 0; i < total; ++i) al.addSample (c, i, sc.getSample (juce::jmin (c, sc.getNumChannels() - 1), i % sc.getNumSamples()));
     juce::WavAudioFormat wf;
     outDir.getChildFile ("audio.wav").deleteFile();
-    std::unique_ptr<juce::AudioFormatWriter> w (wf.createWriterFor (new juce::FileOutputStream (outDir.getChildFile ("audio.wav")), sr, 2, 24, {}, 0));
+    std::unique_ptr<juce::AudioFormatWriter> w (wf.createWriterFor (new juce::FileOutputStream (outDir.getChildFile ("audio.wav")), sr, 2, 32, {}, 0));
     w->writeFromAudioSampleBuffer (al, 0, total);
     fprintf (stderr, "frames=%d lat=%d peak=%.3f\n", (total + B - 1) / B, lat, al.getMagnitude (0, total));
     return 0;

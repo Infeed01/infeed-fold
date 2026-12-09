@@ -207,6 +207,7 @@ public:
     // ---- Layer Lock (allineamento al sub in sidechain)
     LayerLock lock;
     std::atomic<bool> scConnected { false };          // il sidechain è collegato dall'host
+    bool sidechainEnabled() const;                   // c'è un sidechain collegato (bus attivo)
     void requestLearn();                              // dal thread dei messaggi
     void applyLearn();                                // dal thread dei messaggi: scrive il risultato nei parametri
     static bool isLockParam (const juce::String& id) { return id.startsWith ("lock"); }

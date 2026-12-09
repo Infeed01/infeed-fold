@@ -624,7 +624,7 @@ int FoldProcessor::expectedLatency() const
     const int os = juce::jlimit (0, 3, (int) apvts.getRawParameterValue ("os")->load());
     const int osL = oversamplers[(size_t) os] ? juce::roundToInt (oversamplers[(size_t) os]->getLatencyInSamples()) : 0;
     const bool rep = apvts.getRawParameterValue ("pitchOn")->load() > 0.5f && (int) apvts.getRawParameterValue ("pitchMode")->load() == pitch::Repitch;
-    const bool lk = apvts.getRawParameterValue ("lockOn")->load() > 0.5f;
+    const bool lk = apvts.getRawParameterValue ("lockOn")->load() > 0.5f || sidechainEnabled();
     return osL + (rep ? pitchLookahead : 0) + (lk ? lock.latency() : 0);
 }
 
@@ -635,8 +635,10 @@ void FoldProcessor::updatePitchRouting()
     const bool on = param ("pitchOn") > 0.5f;
     const bool rep = on && (int) param ("pitchMode") == pitch::Repitch;
     const int key = rep ? ((int) param ("pitchPos") == 0 ? 1 : 2) : 0;
-    // Layer Lock acceso/spento: cambia solo la latenza finale (il resto non va azzerato)
-    const bool lk = param ("lockOn") > 0.5f;
+    // Layer Lock nel percorso: quando è acceso, ma anche quando c'è un sidechain collegato (spento = solo ritardo,
+    // il suono non cambia). Così accendere Layer Lock o premere Learn non cambia la latenza: la DAW non riavvia
+    // il plugin (il Learn non si perde) e la compensazione resta giusta (il layer non arriva in ritardo sul sub).
+    const bool lk = param ("lockOn") > 0.5f || sidechainEnabled();
     if (lk != lockActive)
     {
         lockActive = lk;
@@ -727,7 +729,7 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         LayerLock::Settings ls;
         ls.invert = param ("lockInv") > 0.5f; ls.rotateDeg = param ("lockRot"); ls.delayMs = param ("lockDelay");
         lock.process (io.getArrayOfWritePointers(), io.getNumChannels(), scCh > 0 ? scPtr : nullptr, scCh, io.getNumSamples(),
-                      osLatency + preLat + postLat, ls, param ("bypass") > 0.5f);
+                      osLatency + preLat + postLat, ls, param ("bypass") > 0.5f || param ("lockOn") < 0.5f);
         if (lock.resultReady.load() && ! lockApplyPending.exchange (true)) lockApplier.triggerAsyncUpdate();
     }
     // rete di sicurezza: niente NaN/Inf e niente oltre +12 dBFS (sotto quella soglia il suono non cambia di un bit)
@@ -749,6 +751,13 @@ void FoldProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         pout = juce::jmax (pout, io.getMagnitude (ch, 0, io.getNumSamples()));
     peakIn.store (juce::jmax (pin, peakIn.load() * 0.9f));
     peakOut.store (juce::jmax (pout, peakOut.load() * 0.9f));
+}
+
+bool FoldProcessor::sidechainEnabled() const
+{
+    if (getBusCount (true) < 2) return false;
+    auto* b = getBus (true, 1);
+    return b != nullptr && b->isEnabled() && b->getNumberOfChannels() > 0;
 }
 
 void FoldProcessor::requestLearn()
